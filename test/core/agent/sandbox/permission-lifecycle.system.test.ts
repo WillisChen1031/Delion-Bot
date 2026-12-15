@@ -443,6 +443,21 @@ it('连接器工具过多时按需搜索调用，审批与拒绝沿用原链路'
 
     await setSessionPermissionMode(id, 'auto-approval');
     server.enqueue(
+      call('allowed', 'mcp_invoke', { tool_name: 'mcp_demo_item7', arguments: { id: 'b' } }),
+    );
+    server.enqueue(reply('完成'));
+    const direct = await askSession(id, input('继续'));
+    expect(JSON.stringify(requests.at(-1)!.body)).toContain('demo-result');
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(direct.messages.at(-1)?.toolResults?.map(({ name }) => name)).toEqual([
+      'mcp_demo_item7',
+    ]);
+
+    state.disabled = ['save_run_code_script'];
+    const ptc = (await newSession(null)).sessionId!;
+    state.disabled = ['run_code', 'save_run_code_script'];
+    await setSessionPermissionMode(ptc, 'auto-approval');
+    server.enqueue(
       call('program', 'run_code', {
         code: `
           const hidden = await tools.mcp_demo_item8().catch((error) => error.message);
@@ -452,26 +467,37 @@ it('连接器工具过多时按需搜索调用，审批与拒绝沿用原链路'
         `,
       }),
     );
-    server.enqueue(
-      call('allowed', 'mcp_invoke', { tool_name: 'mcp_demo_item7', arguments: { id: 'b' } }),
-    );
     server.enqueue(reply('完成'));
-    const chat = await askSession(id, input('继续'));
-    const last = requests.at(-1)!.body as { messages: { role: string; content: unknown }[] };
-    const [program, invoked] = last.messages.filter((message) => message.role === 'tool').slice(-2);
-    expect(program?.content).toBe(
+    const chat = await askSession(ptc, input('查找示例记录'));
+    const last = requests.at(-1)!.body as {
+      tools: { function: { name: string } }[];
+      messages: { role: string; content: unknown }[];
+    };
+    const declared = last.tools.map(({ function: { name } }) => name);
+    expect(declared).toContain('run_code');
+    expect(declared.filter((name) => name.startsWith('mcp_') || name === 'tool_search')).toEqual(
+      [],
+    );
+    const context = JSON.stringify(last.messages);
+    expect(context).toContain('- demo: 70 tools (mcp_demo_item0');
+    expect(context).toContain('Inside run_code, call tools.tool_search');
+    expect(context).toContain('tools[\\"tool_search\\"]');
+    expect(context).not.toContain('tools[\\"mcp_demo_item0\\"]');
+    expect(last.messages.filter((message) => message.role === 'tool').at(-1)?.content).toBe(
       JSON.stringify([
         'mcp_demo_item8: Not loaded. Call tools.tool_search with its name first.',
         'loaded',
         false,
       ]),
     );
-    expect(JSON.stringify(invoked)).toContain('demo-result');
     expect(execute).toHaveBeenCalledTimes(2);
-    expect(chat.messages.at(-1)?.toolResults?.map(({ name }) => name)).toEqual([
-      'run_code',
-      'mcp_demo_item7',
-    ]);
+    expect(chat.messages.at(-1)?.toolResults?.map(({ name }) => name)).toEqual(['run_code']);
+    const stray = await requestTool(ptc, 'mcp_invoke', {
+      tool_name: 'mcp_demo_item8',
+      arguments: {},
+    });
+    expect(stray.output).toBe('Tool mcp_invoke not found');
+    expect(execute).toHaveBeenCalledTimes(2);
   } finally {
     stop();
     state.mcpToolDefinitions.mockResolvedValue([]);

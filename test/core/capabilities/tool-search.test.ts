@@ -121,3 +121,12 @@ it('lists servers with tool names within the catalog budget', () => {
   expect(prompt).toMatch(/- drive: 1000 tools$/);
   expect(prompt).not.toContain('mcp_drive_file_0');
 });
+
+it('程序化工具调用开启时提示改为在 run_code 里搜索', () => {
+  const tools = [connector('calendar', 'list_events', 'List events')];
+  expect(toolDisclosurePrompt(tools)).toContain('then call mcp_invoke');
+  const ptc = toolDisclosurePrompt(tools, false);
+  expect(ptc).toContain('Inside run_code, call tools.tool_search');
+  expect(ptc).not.toContain('mcp_invoke');
+  expect(ptc).toContain('- calendar: 1 tools (mcp_calendar_list_events)');
+});
