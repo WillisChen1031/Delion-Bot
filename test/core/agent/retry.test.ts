@@ -105,6 +105,27 @@ it('限流响应带 Retry-After 时按服务端要求的时间等待后重试', 
   expect(waited).toBeLessThan(1900);
 }, 30_000);
 
+it('服务端要求的等待超过设置的上限时，按上限等待后重试', async () => {
+  const preferences = state.db!.prepare(
+    "INSERT OR REPLACE INTO workspace_settings VALUES ('session-preferences', ?)",
+  );
+  preferences.run(JSON.stringify({ retryAfterLimit: 1 }));
+  const id = (await newSession(null)).sessionId!;
+  const times: number[] = [];
+  const stop = server.onRequest(() => times.push(Date.now()));
+  server.enqueue({ kind: 'status', status: 429, headers: { 'retry-after': '60' } });
+  server.enqueue(reply('按上限重试'));
+
+  const chat = await askSession(id, askInput('继续'));
+  stop();
+  preferences.run('{}');
+
+  expect(chat.messages.at(-1)?.content).toBe('按上限重试');
+  const waited = times[1]! - times[0]!;
+  expect(waited).toBeGreaterThanOrEqual(950);
+  expect(waited).toBeLessThan(1900);
+}, 30_000);
+
 it('同一调用反复得到相同结果时先提醒，第五次拦下并以失败结束本轮', async () => {
   const id = (await newSession(null)).sessionId!;
   const start = server.requests.length;

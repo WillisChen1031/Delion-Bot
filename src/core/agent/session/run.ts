@@ -141,6 +141,9 @@ async function openLive(id: string): Promise<Live> {
     get backgroundLimit() {
       return sessionPreferences().backgroundLimit;
     },
+    get commandLimits() {
+      return sessionPreferences();
+    },
     publish: () => publish(id),
     deliver: (notice, wake) => deliverTaskNotice(id, notice, wake),
     recordCompletion: (task) => recordTaskCompletion(id, task),
@@ -204,6 +207,7 @@ async function openLive(id: string): Promise<Live> {
       },
     }),
     ...(meta.parent_id ? { parentSession: row(meta.parent_id).file } : {}),
+    retryAfterLimit: () => sessionPreferences().retryAfterLimit,
     onRunaway: (toolName) => {
       const run = live.get(id)?.run;
       if (run) run.runaway = toolName;

@@ -2,8 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
-  BACKGROUND_COMMAND_MAX_MS,
-  COMMAND_OUTPUT_LIMIT_BYTES,
   executeCommand,
   localBash,
   runningTasks,
@@ -19,6 +17,7 @@ import {
   type TaskParent,
 } from '../../../src/core/agent/tasks';
 import { loadPi } from '../../../src/core/agent/pi';
+import { defaultSessionPreferences } from '../../../src/core/protocol/session-preferences';
 import { provideTestHostPorts } from '../host-mock';
 import { runWithDeadline } from '../../../src/core/agent/timeout';
 import { hostPorts, requestApproval, type Approval } from '../../../src/core/ports';
@@ -203,13 +202,13 @@ it('后台命令运行满 1 小时即停止并记为失败，照常通知模型�
     },
   );
   expect(result.kind).toBe('background');
-  await vi.advanceTimersByTimeAsync(BACKGROUND_COMMAND_MAX_MS - 1);
+  await vi.advanceTimersByTimeAsync(defaultSessionPreferences.backgroundTimeout * 60_000 - 1);
   expect(runningTasks(owner.id)).toHaveLength(1);
   await vi.advanceTimersByTimeAsync(1);
   await vi.waitFor(() => expect(notices).toHaveBeenCalledTimes(1));
   const [notice, wake] = notices.mock.calls[0] as [{ text: string }, boolean];
   expect(wake).toBe(true);
-  expect(notice.text).toContain('Status: failed: The command ran for 1 hour');
+  expect(notice.text).toContain('Status: failed: The command reached the 60-minute limit');
 });
 
 it('前台正常完成不留下后台任务或额外完成通知', async () => {
@@ -517,12 +516,52 @@ it('输出速度不高但总量超过阈值时停止命令，以失败返回原�
       vi.setSystemTime(Date.now() + 1000);
     }),
   );
-  expect(written).toBe(COMMAND_OUTPUT_LIMIT_BYTES + chunk.length);
+  expect(written).toBe(defaultSessionPreferences.outputLimit * 1024 * 1024 + chunk.length);
   expect(result).toMatchObject({
     outcome: {
       status: 'failed',
       errorCode: 'COMMAND_OUTPUT_LIMIT',
       error: expect.stringMatching(/more than 64 MiB of output and/),
+    },
+  });
+});
+
+it('后台时长和输出总量按会话设置的阈值停止命令', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const owner: TaskParent = {
+    ...parent(),
+    commandLimits: { backgroundTimeout: 1, outputRateLimit: 64, outputLimit: 1 },
+  };
+  await executeCommand(
+    owner,
+    'serve',
+    { timeoutMs: 1000, background: true, signal: new AbortController().signal },
+    async (_command, options) => {
+      options.onStart?.();
+      return new Promise((resolve) =>
+        options.signal.addEventListener('abort', () => resolve({ status: 'stopped' })),
+      );
+    },
+  );
+  await vi.advanceTimersByTimeAsync(59_999);
+  expect(runningTasks(owner.id)).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(1);
+  await vi.waitFor(() => expect(notices).toHaveBeenCalledTimes(1));
+  expect((notices.mock.calls[0] as [{ text: string }])[0].text).toContain(
+    'Status: failed: The command reached the 1-minute limit',
+  );
+  await expect(
+    executeCommand(
+      owner,
+      'cat big.log',
+      { ...foreground, signal: new AbortController().signal },
+      flood(Buffer.alloc(256 * 1024)),
+    ),
+  ).resolves.toMatchObject({
+    outcome: {
+      status: 'failed',
+      errorCode: 'COMMAND_OUTPUT_LIMIT',
+      error: expect.stringMatching(/more than 1 MiB of output and/),
     },
   });
 });
@@ -564,7 +603,7 @@ it.skipIf(process.platform === 'win32').each(['yes', 'cat /dev/zero'])(
     expect(notice).toContain('Status: failed: The command wrote more than');
     const log = /full_output_path: (.+)/.exec(notice)![1]!;
     const size = statSync(log).size;
-    expect(size).toBeLessThanOrEqual(COMMAND_OUTPUT_LIMIT_BYTES);
+    expect(size).toBeLessThanOrEqual(defaultSessionPreferences.outputLimit * 1024 * 1024);
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(statSync(log).size).toBe(size);
   },

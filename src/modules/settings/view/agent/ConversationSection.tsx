@@ -398,6 +398,12 @@ export function ConversationSection({
         {number('retries', '自动重试次数', '模型请求遇到临时错误时重试。设为 0 关闭会话层重试。')}
         {data.retries > 0 &&
           number('retryDelay', '首次重试等待时间', '单位为秒，后续重试逐次延长。')}
+        {data.retries > 0 &&
+          number(
+            'retryAfterLimit',
+            '服务端要求等待的上限',
+            '限流时按服务端要求的时间重试，最长等这么久，单位为秒。',
+          )}
 
         {number(
           'goalRounds',
@@ -418,6 +424,21 @@ export function ConversationSection({
           'stopCommands',
           '停止回答时停止后台命令',
           '同时中断当前会话启动的后台命令，包括开发服务器。',
+        )}
+        {number(
+          'backgroundTimeout',
+          '后台命令运行时长上限',
+          '单位为分钟，到时停止命令并记为失败，包括开发服务器。只对之后启动的命令生效。',
+        )}
+        {number(
+          'outputRateLimit',
+          '命令输出速率上限',
+          '单位为 MiB，一秒内输出超过这个量时停止命令和它的子进程。',
+        )}
+        {number(
+          'outputLimit',
+          '命令输出总量上限',
+          '单位为 MiB，累计输出超过这个量时停止命令，后台日志也最多保存这么多。',
         )}
       </SettingsGroup>
       <SettingsGroup

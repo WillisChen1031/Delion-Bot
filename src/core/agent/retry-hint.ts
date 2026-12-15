@@ -1,7 +1,5 @@
 import type { ExtensionAPI, SettingsManager } from '@earendil-works/pi-coding-agent';
 
-export const MAX_SERVER_RETRY_DELAY_MS = 120_000;
-
 const RESET_HEADER =
   /^(?:x-ratelimit-reset(?:-(?:requests|tokens))?|[\w-]+-ratelimit-(?:unified|requests|tokens)-reset)$/i;
 const DURATION_PART = /(\d+(?:\.\d+)?)(ms|h|m|s)/gi;
@@ -56,17 +54,22 @@ function requestedDelay(status: number, headers: Record<string, string>, now: nu
 export function serverRetryDelayMs(
   status: number,
   headers: Record<string, string>,
+  maxDelayMs: number,
   now = Date.now(),
 ): number | undefined {
   if (status < 400) return undefined;
   const delay = requestedDelay(status, headers, now);
   if (delay === undefined || Number.isNaN(delay)) return undefined;
-  return Math.min(MAX_SERVER_RETRY_DELAY_MS, Math.max(0, Math.ceil(delay)));
+  return Math.min(maxDelayMs, Math.max(0, Math.ceil(delay)));
 }
 
 type RetryDelays = { baseDelayMs: number; maxAgentDelayMs: number };
 
-export function followServerRetryDelay(api: ExtensionAPI, settings: SettingsManager) {
+export function followServerRetryDelay(
+  api: ExtensionAPI,
+  settings: SettingsManager,
+  maxDelayMs: () => number,
+) {
   let applied: (RetryDelays & { delayMs: number }) | undefined;
   api.on('after_provider_response', ({ status, headers }) => {
     const current = settings.getRetrySettings();
@@ -79,7 +82,7 @@ export function followServerRetryDelay(api: ExtensionAPI, settings: SettingsMana
       });
       applied = undefined;
     }
-    const delayMs = serverRetryDelayMs(status, headers);
+    const delayMs = serverRetryDelayMs(status, headers, maxDelayMs());
     if (delayMs === undefined) return;
     const { baseDelayMs, maxAgentDelayMs } = settings.getRetrySettings();
     applied = { delayMs, baseDelayMs, maxAgentDelayMs };
