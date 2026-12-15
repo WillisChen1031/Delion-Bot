@@ -13,7 +13,10 @@ import { finished } from 'node:stream/promises';
 import type { BashOperations, ToolDefinition } from '@earendil-works/pi-coding-agent';
 import type { BackgroundTaskView, TaskNoticeDetails, TaskStatus } from '../protocol/agent';
 import { hostPorts } from '../ports';
-import { defaultSessionPreferences } from '../protocol/session-preferences';
+import {
+  defaultSessionPreferences,
+  type SessionPreferences,
+} from '../protocol/session-preferences';
 import { clampTimeout, deadline, hasDeadline, timeoutOf, withDeadline } from './timeout';
 
 export interface TaskNotice {
@@ -23,9 +26,15 @@ export interface TaskNotice {
   notified?: boolean;
 }
 
+export type CommandLimits = Pick<
+  SessionPreferences,
+  'backgroundTimeout' | 'outputRateLimit' | 'outputLimit'
+>;
+
 export interface TaskParent {
   id: string;
   readonly backgroundLimit?: number;
+  readonly commandLimits?: CommandLimits;
   permissionOwner?: string;
   publish(): void;
   deliver(notice: TaskNotice, wake: boolean): Promise<void>;
@@ -79,9 +88,7 @@ const tasks = new Map<string, BackgroundTask>();
 const TAIL_CHARS = 4000;
 const NOTICE_LINES = 20;
 const OUTPUT_LIMIT = 50 * 1024;
-export const COMMAND_OUTPUT_LIMIT_BYTES = 64 * 1024 * 1024;
-export const COMMAND_OUTPUT_RATE_BYTES = 4 * 1024 * 1024;
-export const BACKGROUND_COMMAND_MAX_MS = 60 * 60 * 1000;
+const MIB = 1024 * 1024;
 
 let logDirectory: string | undefined;
 function logDir() {
@@ -351,10 +358,11 @@ export function startBash(
   const log = join(directory, `${id}.log`);
   const file = createWriteStream(log, { fd: openSync(log, 'w', 0o600) });
   const abort = new AbortController();
+  const { backgroundTimeout, outputLimit } = parent.commandLimits ?? defaultSessionPreferences;
   let written = 0;
   let lineBreaks = 0;
   const onData = (chunk: Buffer) => {
-    const retained = chunk.subarray(0, Math.max(0, COMMAND_OUTPUT_LIMIT_BYTES - written));
+    const retained = chunk.subarray(0, Math.max(0, outputLimit * MIB - written));
     written += retained.length;
     if (retained.length) file.write(retained);
     const task = tasks.get(id);
@@ -372,12 +380,12 @@ export function startBash(
   const runtime = setTimeout(() => {
     overran = true;
     abort.abort();
-  }, BACKGROUND_COMMAND_MAX_MS);
+  }, backgroundTimeout * 60_000);
   const overrun: TaskOutcome = {
     status: 'failed',
     timedOut: true,
     errorCode: 'BACKGROUND_RUNTIME_LIMIT',
-    error: `The command ran for ${BACKGROUND_COMMAND_MAX_MS / 3_600_000} hour, the limit for background commands, and was stopped. Do not restart it unchanged; split the work or make it finish sooner.`,
+    error: `The command reached the ${backgroundTimeout}-minute limit for background commands and was stopped. Do not restart it unchanged; split the work or make it finish sooner.`,
   };
   const execution = (async () => {
     try {
@@ -428,7 +436,7 @@ export function startBash(
   return id;
 }
 
-function fuseOutput(run: BashRunner): BashRunner {
+function fuseOutput(run: BashRunner, { outputRateLimit, outputLimit }: CommandLimits): BashRunner {
   return async (command, options) => {
     const fuse = new AbortController();
     let written = 0;
@@ -456,10 +464,10 @@ function fuseOutput(run: BashRunner): BashRunner {
           }
           recent += chunk.length;
           reason ??=
-            written > COMMAND_OUTPUT_LIMIT_BYTES
-              ? `more than ${COMMAND_OUTPUT_LIMIT_BYTES / (1024 * 1024)} MiB of output`
-              : recent > COMMAND_OUTPUT_RATE_BYTES
-                ? `more than ${COMMAND_OUTPUT_RATE_BYTES / (1024 * 1024)} MiB of output within one second`
+            written > outputLimit * MIB
+              ? `more than ${outputLimit} MiB of output`
+              : recent > outputRateLimit * MIB
+                ? `more than ${outputRateLimit} MiB of output within one second`
                 : undefined;
           if (reason) fuse.abort();
           options.onData(chunk);
@@ -503,7 +511,7 @@ export async function executeCommand(
   { kind: 'foreground'; outcome: TaskOutcome } | { kind: 'background' | 'promoted'; taskId: string }
 > {
   options.signal.throwIfAborted();
-  run = fuseOutput(run);
+  run = fuseOutput(run, parent?.commandLimits ?? defaultSessionPreferences);
   const program = hasDeadline('RUN_CODE_TIMEOUT');
   const admitted = (!program || options.background) && parent && canStartTask(parent);
   if (!admitted) {
