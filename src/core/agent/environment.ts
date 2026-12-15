@@ -18,6 +18,7 @@ import { createRunCodeTool } from '../capabilities/run-code';
 import {
   createToolDisclosure,
   discloseConnectorTools,
+  MCP_INVOKE_TOOL,
   toolDisclosurePrompt,
   TOOL_SEARCH_TOOL,
 } from '../capabilities/tool-search';
@@ -263,7 +264,9 @@ ${
                 ? 'Delion app commands and document jobs run on this application host. sandbox_command runs on the SSH host. Use a local session to read documents.'
                 : '',
               current === 'full' && !remote ? commandPrompt(effectiveDisabledSkills()) : '',
-              disclosure.deferred.length ? toolDisclosurePrompt(disclosure.deferred) : '',
+              disclosure.deferred.length
+                ? toolDisclosurePrompt(disclosure.deferred, available.has(MCP_INVOKE_TOOL))
+                : '',
               current === 'full' && remoteContext
                 ? remoteContext.agentsFiles
                     .filter(({ path }) => !agentsFiles.some((file) => file.path === path))

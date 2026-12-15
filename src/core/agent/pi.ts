@@ -20,6 +20,7 @@ import {
 } from '../protocol/llm-models';
 import { hostPorts } from '../ports';
 import { directOnly, runCodeCatalog } from '../capabilities/run-code';
+import { MCP_INVOKE_TOOL } from '../capabilities/tool-search';
 import { bindToolPermissions } from './sandbox/live-permissions';
 import { bindToolTimeout } from './tool-timeout';
 import { followServerRetryDelay } from './retry-hint';
@@ -281,7 +282,7 @@ export async function openPiSession(input: OpenSessionInput): Promise<AgentSessi
   let ptc = input.ptc?.enabled ?? false;
   const visible = (name: string) =>
     !input.disabledTools.includes(name) &&
-    (ptc || (name !== 'run_code' && name !== 'save_run_code_script'));
+    (ptc ? name !== MCP_INVOKE_TOOL : name !== 'run_code' && name !== 'save_run_code_script');
   let nextPtc = ptc;
   const executionTools = new Set<string>();
   const pendingCalls = new Map<

@@ -58,6 +58,11 @@ export function runCodeCatalog(tools: ToolDefinition[]) {
       ({ name, description, parameters }) =>
         `tools[${JSON.stringify(name)}](args)${Object.hasOwn(signatures, name) ? ' → ' + signatures[name] : ''} — ${description}\nArgument schema: ${JSON.stringify(parameters)}`,
     ),
+    ...(children.some(({ name }) => name === TOOL_SEARCH_TOOL)
+      ? [
+          `On-demand connector tools are not listed here or in Object.keys(tools). Load them with tools.${TOOL_SEARCH_TOOL}({query}), then call tools.NAME.`,
+        ]
+      : []),
     ...(children.some(({ name }) => name === 'read') && children.some(({ name }) => name === 'find')
       ? [
           'Example: const {matches, limited} = await tools.find({pattern:"*.md"}); const pages = await Promise.all(matches.slice(0,5).map(path => tools.read({path}))); store("docs", pages); return {titles: pages.map(p => p.output.split("\\n")[0]), limited};',
