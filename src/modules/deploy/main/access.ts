@@ -2,7 +2,6 @@ import { hostPorts } from '../../../core/ports';
 import type { SiteAccess, SiteProvider } from '../contract';
 import { deadline, wait } from './http';
 
-/** What an adapter already knows from the platform's own settings, before anyone opens the URL. */
 export type AccessHint = Omit<SiteAccess, 'checkedAt'>;
 
 export interface Probe {
@@ -19,7 +18,6 @@ function reason(error: unknown) {
   if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError'))
     return '超时';
   const message = error instanceof Error ? error.message : String(error);
-  // Electron's net.fetch gives up on a manual redirect instead of returning the 3xx.
   if (/redirect/i.test(message)) return '网址会跳转到别处，没法确认跳到哪里';
   return message.slice(0, 120) || '网络错误';
 }
@@ -72,10 +70,6 @@ async function once(url: string, signal: AbortSignal): Promise<Probe & { retry: 
   return { kind: 'unchecked', status: null, detail: '跳转次数太多', retry: false };
 }
 
-/**
- * Opens the URL the way a visitor would: no cookies, no token. A fresh deployment can answer
- * 404 or 5xx for a few seconds, so those are retried a couple of times.
- */
 export async function probe(
   url: string,
   signal: AbortSignal,
@@ -114,7 +108,6 @@ function restrictedNote(provider: SiteProvider, seen: Probe) {
   }
 }
 
-/** Decides who can open the saved URL: the platform's settings first, then a real anonymous visit. */
 export async function siteAccessAfterDeploy(
   provider: SiteProvider,
   url: string,
@@ -123,9 +116,12 @@ export async function siteAccessAfterDeploy(
   waitMs?: number,
 ): Promise<SiteAccess> {
   const checkedAt = new Date().toISOString();
-  if (hint && hint.kind !== 'public') return { ...hint, checkedAt };
+  const checkable = !hint || hint.kind === 'public' || hint.kind === 'preview';
+  if (hint && !checkable) return { ...hint, checkedAt };
   if (!url) return { kind: 'unchecked', note: '平台没有返回网址。', checked: false, checkedAt };
   const seen = await probe(url, signal, { waitMs });
+  if (hint?.kind === 'preview' && seen.kind !== 'public')
+    return { ...hint, checked: seen.kind === 'restricted', checkedAt };
   if (seen.kind === 'public')
     return {
       kind: 'public',

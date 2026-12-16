@@ -60,7 +60,6 @@ interface ProjectSettings {
 
 const ownDomain = (name: string) => name.endsWith('.vercel.app');
 
-/** The domains visitors use for production, as Vercel lists them for the project. */
 async function productionDomains(
   credential: Vercel,
   projectRef: string,
@@ -89,11 +88,6 @@ async function productionDomains(
   }
 }
 
-/**
- * Standard Protection leaves production domains public. Only protection that covers all
- * deployments (or Trusted IPs on production) keeps visitors out of the production domain.
- * https://vercel.com/docs/deployment-protection
- */
 function accessHint(project: ProjectSettings | null): AccessHint | undefined {
   if (!project) return undefined;
   const covers = (protection?: Protection | null, also: string[] = []) =>
@@ -220,8 +214,6 @@ export const vercel: Adapter<Vercel> = {
       );
     }
     const projectRef = deployment.projectId ?? request.projectRef ?? request.name;
-    // The per-deployment address (<project>-<hash|scope>.vercel.app) is behind Standard
-    // Protection by default, so the saved address is the project's production domain.
     const [domains, project] = await Promise.all([
       productionDomains(credential, projectRef, signal, pollMs).catch(() => []),
       json<ProjectSettings>(

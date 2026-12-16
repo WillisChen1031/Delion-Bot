@@ -25,7 +25,7 @@ import {
   runDeploy,
   siteDeployer,
 } from './main/deploy';
-import { DeployError } from './main/errors';
+import { DeployError, plainCredentialRefusal } from './main/errors';
 import { visitorLink } from './main/links';
 import { getSite, listSites } from './main/registry';
 import { removeSite } from './main/remove';
@@ -50,6 +50,12 @@ function described(error: unknown, provider: SiteProvider): Error {
     return new Error(`${where}${failure.message}${failure.retryable ? '（可稍后重试）' : ''}`);
   }
   return error instanceof Error ? error : new Error(String(error));
+}
+
+function credentialFailure(error: unknown, provider: SiteProvider, lookup = false): Error {
+  const message =
+    error instanceof DeployError ? plainCredentialRefusal(error.failure, provider, lookup) : null;
+  return message ? new Error(message) : described(error, provider);
 }
 
 async function preparedFor(id: string, signal: AbortSignal) {
@@ -141,7 +147,7 @@ export const deployModule = defineModule({
           adapterFor(provider).verify(credential as never, AbortSignal.timeout(20_000)),
         );
       } catch (error) {
-        throw described(error, input.provider);
+        throw credentialFailure(error, input.provider);
       }
     },
     removeCredential,
@@ -150,7 +156,7 @@ export const deployModule = defineModule({
       try {
         return await cloudflareAccounts(apiToken, AbortSignal.timeout(20_000));
       } catch (error) {
-        throw described(error, 'cloudflare');
+        throw credentialFailure(error, 'cloudflare', true);
       }
     },
     openTokenPage,

@@ -101,10 +101,8 @@ async function findProject(
   );
 }
 
-/** EdgeOne says a preview link stays valid for 3 hours, then the plain domain answers 401. */
 export const PREVIEW_LINK_MS = 3 * 60 * 60_000;
 
-/** Signs a fresh preview link for a preset domain that only opens with one. */
 export async function edgeonePreviewLink(
   site: Site,
   credential: EdgeOne,
@@ -127,14 +125,8 @@ export async function edgeonePreviewLink(
   };
 }
 
-/**
- * Who can open the default domain, from EdgeOne's domain rules:
- * https://edgeone.cloud.tencent.com/pages/document/162936836982489088
- * Mainland and global-with-mainland zones need a signed preview link; the zone without
- * mainland opens directly except from mainland networks. A bound custom domain opens directly.
- */
 function presetAccess(site: Site, project: Project | null, custom: string | null) {
-  const direct = project?.IsTld === 1 || project?.Area === 'overseas' || site === 'global';
+  const direct = project?.IsTld === 1 || project?.Area === 'overseas';
   if (!direct && custom)
     return {
       mode: 'custom' as const,
@@ -146,7 +138,7 @@ function presetAccess(site: Site, project: Project | null, custom: string | null
       hint: {
         kind: 'preview',
         checked: false,
-        note: `${providerNames[providers[site]]}的默认域名不能直接打开（会返回 401），只能用预览链接访问，预览链接约 3 小时后失效。要长期公开访问，需要在 EdgeOne 控制台给项目绑定已备案的自定义域名。`,
+        note: '加速区域含中国大陆时，EdgeOne 的默认域名不能直接打开（会返回 401），只能用预览链接访问，预览链接约 3 小时后失效。要长期公开访问，需要在 EdgeOne 控制台给项目绑定已备案的自定义域名。',
       } as AccessHint,
     };
   if (project?.Area === 'overseas' && project.IsTld !== 1)

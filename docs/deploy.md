@@ -15,7 +15,7 @@ Delion Bot 不提供托管、官方部署或官方 CDN。网站发布到用户�
 - 判为可重试：网络层错误（`EAI_AGAIN`、`ECONNABORTED`、`ECONNREFUSED`、`ECONNRESET`、`ENETDOWN`、`ENETUNREACH`、`ENOTFOUND`、`ETIMEDOUT`、undici 的 `UND_ERR_CONNECT_TIMEOUT`、`UND_ERR_SOCKET`、`fetch failed`、请求超时，以及 Electron `net.fetch` 的 `net::ERR_*`，但 `CERT`、`SSL` 类证书错误除外），HTTP 408、429、500、502、503、504。其余 4xx 不可重试。
 - 中国大陆用户：Cloudflare `workers.dev`、Netlify `netlify.app`、Vercel `vercel.app` 默认子域名在大陆经常无法直连。自定义域名不在应用里填写：每次部署成功后从平台读出已绑定的域名，与默认地址一起写进登记表并返回。域名解析与平台侧绑定由用户在平台控制台完成。
 - 新建与更新由用户明确选择。更新必须带登记表里的站点 ID，平台与项目名沿用登记值。新建时本机登记表里已有同平台同名站点，拒绝并给出它的网址和站点 ID，由用户决定更新它还是换名；平台上已有同名项目但不在登记表里，直接拒绝并提示换名，不覆盖。
-- 发布成功后判断访客能否打开保存的网址，写进登记表的 `access`，并在工具结果和「网站」页显示：平台设置已能说明的（EdgeOne 的预览链接规则、Vercel 保护全部部署）直接采用；其余用不带 Cookie、不带 Token 的 GET 打开一次（`redirect: "manual"`，同站跳转最多跟 5 次，跳到平台登录页或返回 401/403 算访客打不开，404、429、5xx 重试两次，网络错误不重试）。打不开时只如实说明，不改用户的平台设置。
+- 发布成功后判断访客能否打开保存的网址，写进登记表的 `access`，并在工具结果和「网站」页显示：平台设置已能说明的（EdgeOne 区域不含中国大陆、Vercel 保护全部部署）直接采用；EdgeOne 区域含中国大陆时先按文档记为「只能用预览链接」，再打开一次默认域名，返回 2xx 才改记为任何人能打开；其余用不带 Cookie、不带 Token 的 GET 打开一次（`redirect: "manual"`，同站跳转最多跟 5 次，跳到平台登录页或返回 401/403 算访客打不开，404、429、5xx 重试两次，网络错误不重试）。打不开时只如实说明，不改用户的平台设置。
 - 登记表只在平台返回成功后写入；失败、取消或超时都不写。
 
 ## Cloudflare（Workers 静态资源）
@@ -119,22 +119,22 @@ Delion Bot 不提供托管、官方部署或官方 CDN。网站发布到用户�
 
 Phase 0 结论：官方文档里的 Makers API（`makers.intl.tencentcloudapi.com`，版本 2026-11-13）用腾讯云 SecretId/SecretKey 的 TC3-HMAC-SHA256 签名，需要用户提供云账号 API 密钥。官方 MCP 与 CLI 用的是另一条路径：控制台「API Token」标签页生成的 Token，经 Pages 网关调用。实现选 **API Token + 网关**，用户只需一个可设过期时间的 Token，不需要云账号主密钥。
 
-| 项目             | 内容                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 鉴权             | `Authorization: Bearer <API Token>`。Token 在 Makers 控制台「API Token」标签页创建，有效期 1 天到 1 年。                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| 站点             | 两个独立平台：「EdgeOne 国际站」（`edgeone`）用 `https://pages-api.edgeone.ai/v1`，「EdgeOne 中国站」（`edgeone-china`）用 `https://pages-api.cloud.tencent.com/v1`。各自保存 Token，Token 只能用在签发它的站点。                                                                                                                                                                                                                                                                                                              |
-| 请求格式         | `POST` JSON `{ Action, ...参数 }`；响应 `{ Code, Message, RequestId, Data: { Response } }`，`Code` 为 0 表示成功。失败也可能放在 `Data.Response.Error.Message`。                                                                                                                                                                                                                                                                                                                                                               |
-| 凭据校验（只读） | `{ Action: "TokenPing" }`；HTTP 非 2xx 或 `Code` 为 109、`Message` 提到 region 时，表示 Token 不属于该站点，提示改到另一个站点的入口添加。                                                                                                                                                                                                                                                                                                                                                                                     |
-| 查项目           | `DescribePagesProjects`，`{ Filters: [{ Name: "Name" \| "ProjectId", Values: [...] }], Offset, Limit, OrderBy: "CreatedOn" }`，返回 `Projects[]`（`ProjectId`、`Name`、`PresetDomain`、`CustomDomains[{ Domain, Status }]`、`IsTld`、`Area`）。                                                                                                                                                                                                                                                                                |
-| 建项目           | `CreatePagesProject`，`{ Name, Provider: "Upload", Channel: "Custom", Area }`。`Area` 取 `global`（含中国大陆）、`overseas` 或 `mainland`，默认 `global`。`project_ref` 记 `ProjectId`。                                                                                                                                                                                                                                                                                                                                       |
-| 取上传凭证       | `DescribePagesCosTempToken`，`{ ProjectId }`，返回 `Bucket`、`Region`、`TargetPath`、`ExpiredTime` 与临时密钥 `Credentials{ TmpSecretId, TmpSecretKey, Token }`。                                                                                                                                                                                                                                                                                                                                                              |
-| 上传文件         | 逐个 `PUT https://{Bucket}.cos.{Region}.myqcloud.com/{TargetPath}/{相对路径}`，用临时密钥做 COS 请求签名（`q-sign-algorithm=sha1`），并带 `x-cos-security-token`。                                                                                                                                                                                                                                                                                                                                                             |
-| 发布             | `CreatePagesDeployment`，`{ ProjectId, ViaMeta: "Upload", Provider: "Upload", Env: "Production", DistType: "Folder", TempBucketPath: TargetPath }`，返回 `DeploymentId`。                                                                                                                                                                                                                                                                                                                                                      |
-| 等待完成         | `DescribePagesDeployments`，`{ ProjectId, Offset: 0, Limit: 50, OrderBy: "CreatedOn", Order: "Desc" }`，找到本次 `DeploymentId`；`Status` 为 `Process`/`Pending` 时继续等，`Success` 为成功，其他为失败。官方 CLI 每 5 秒查一次。                                                                                                                                                                                                                                                                                              |
-| 访问地址         | 已通过校验（`Status: "Pass"`）的自定义域名直接可用。默认域名 `PresetDomain` 仅在 `IsTld` 为 1、项目区域为 `overseas` 或用国际站网关时可直接访问，`overseas` 区域在中国大陆网络下返回 401；否则要用 `DescribePagesEncipherToken`（`{ Text: 域名 }`）换取 `Token`、`Timestamp`，拼成带 `eo_token`、`eo_time` 参数的预览链接，3 小时后失效，过期返回 401。这类项目有已通过校验的自定义域名时保存自定义域名；没有时保存默认域名并标为「只能用预览链接」，发布结果带预览链接和失效时间，「网站」页的打开/复制预览链接每次重新签名。 |
-| 删除             | `DeletePagesProject`，`{ ProjectId }`。**未核实**：官方 CLI 与 MCP 都没有删除操作，名称按 Makers API 的 `DeleteProject` 与网关命名规律推断。平台拒绝时错误原文透出，可在控制台手动删除。                                                                                                                                                                                                                                                                                                                                       |
-| 限额             | 文档未写明；只按通用上限预检。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| 错误码           | Makers API 公开的错误码：`FailedOperation`、`InvalidParameter`、`InvalidParameter.Security`、`LimitExceeded`、`LimitExceeded.Quota`、`ResourceNotFound`、`ResourceUnavailable`。网关错误原样透出 `Code` 与 `Message`。                                                                                                                                                                                                                                                                                                         |
+| 项目             | 内容                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 鉴权             | `Authorization: Bearer <API Token>`。Token 在 Makers 控制台「API Token」标签页创建，有效期 1 天到 1 年。                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| 站点             | 两个独立平台：「EdgeOne 国际站」（`edgeone`）用 `https://pages-api.edgeone.ai/v1`，「EdgeOne 中国站」（`edgeone-china`）用 `https://pages-api.cloud.tencent.com/v1`。各自保存 Token，Token 只能用在签发它的站点。                                                                                                                                                                                                                                                                                                                   |
+| 请求格式         | `POST` JSON `{ Action, ...参数 }`；响应 `{ Code, Message, RequestId, Data: { Response } }`，`Code` 为 0 表示成功。失败也可能放在 `Data.Response.Error.Message`。                                                                                                                                                                                                                                                                                                                                                                    |
+| 凭据校验（只读） | `{ Action: "TokenPing" }`；HTTP 非 2xx 或 `Code` 为 109、`Message` 提到 region 时，表示 Token 不属于该站点，提示改到另一个站点的入口添加。                                                                                                                                                                                                                                                                                                                                                                                          |
+| 查项目           | `DescribePagesProjects`，`{ Filters: [{ Name: "Name" \| "ProjectId", Values: [...] }], Offset, Limit, OrderBy: "CreatedOn" }`，返回 `Projects[]`（`ProjectId`、`Name`、`PresetDomain`、`CustomDomains[{ Domain, Status }]`、`IsTld`、`Area`）。                                                                                                                                                                                                                                                                                     |
+| 建项目           | `CreatePagesProject`，`{ Name, Provider: "Upload", Channel: "Custom", Area }`。`Area` 取 `global`（含中国大陆）、`overseas` 或 `mainland`，默认 `global`。`project_ref` 记 `ProjectId`。                                                                                                                                                                                                                                                                                                                                            |
+| 取上传凭证       | `DescribePagesCosTempToken`，`{ ProjectId }`，返回 `Bucket`、`Region`、`TargetPath`、`ExpiredTime` 与临时密钥 `Credentials{ TmpSecretId, TmpSecretKey, Token }`。                                                                                                                                                                                                                                                                                                                                                                   |
+| 上传文件         | 逐个 `PUT https://{Bucket}.cos.{Region}.myqcloud.com/{TargetPath}/{相对路径}`，用临时密钥做 COS 请求签名（`q-sign-algorithm=sha1`），并带 `x-cos-security-token`。                                                                                                                                                                                                                                                                                                                                                                  |
+| 发布             | `CreatePagesDeployment`，`{ ProjectId, ViaMeta: "Upload", Provider: "Upload", Env: "Production", DistType: "Folder", TempBucketPath: TargetPath }`，返回 `DeploymentId`。                                                                                                                                                                                                                                                                                                                                                           |
+| 等待完成         | `DescribePagesDeployments`，`{ ProjectId, Offset: 0, Limit: 50, OrderBy: "CreatedOn", Order: "Desc" }`，找到本次 `DeploymentId`；`Status` 为 `Process`/`Pending` 时继续等，`Success` 为成功，其他为失败。官方 CLI 每 5 秒查一次。                                                                                                                                                                                                                                                                                                   |
+| 访问地址         | 已通过校验（`Status: "Pass"`）的自定义域名直接可用。两个站点规则相同：默认域名 `PresetDomain` 仅在 `IsTld` 为 1 或项目区域为 `overseas` 时可直接访问，`overseas` 区域在中国大陆网络下返回 401；否则要用 `DescribePagesEncipherToken`（`{ Text: 域名 }`）换取 `Token`、`Timestamp`，拼成带 `eo_token`、`eo_time` 参数的预览链接，3 小时后失效，过期返回 401。这类项目有已通过校验的自定义域名时保存自定义域名；没有时保存默认域名并标为「只能用预览链接」，发布结果带预览链接和失效时间，「网站」页的打开/复制预览链接每次重新签名。 |
+| 删除             | `DeletePagesProject`，`{ ProjectId }`。**未核实**：官方 CLI 与 MCP 都没有删除操作，名称按 Makers API 的 `DeleteProject` 与网关命名规律推断。平台拒绝时错误原文透出，可在控制台手动删除。                                                                                                                                                                                                                                                                                                                                            |
+| 限额             | 文档未写明；只按通用上限预检。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| 错误码           | Makers API 公开的错误码：`FailedOperation`、`InvalidParameter`、`InvalidParameter.Security`、`LimitExceeded`、`LimitExceeded.Quota`、`ResourceNotFound`、`ResourceUnavailable`。网关错误原样透出 `Code` 与 `Message`。                                                                                                                                                                                                                                                                                                              |
 
 COS 请求签名（临时密钥）：
 
@@ -146,7 +146,7 @@ COS 请求签名（临时密钥）：
 6. `Signature = HMAC-SHA1(SignKey, StringToSign)` 的十六进制。
 7. `Authorization = q-sign-algorithm=sha1&q-ak=...&q-sign-time=KeyTime&q-key-time=KeyTime&q-header-list=...&q-url-param-list=...&q-signature=...`。
 
-中国大陆可达性是 EdgeOne 适配器的验收项：中国站上区域含中国大陆（`global` 或 `mainland`）的项目，默认域名只能用临时链接访问；长期访问请绑定已备案的自定义域名。
+中国大陆可达性是 EdgeOne 适配器的验收项：国际站和中国站上区域含中国大陆（`global` 或 `mainland`）的项目，默认域名只能用临时链接访问；长期访问请绑定已备案的自定义域名。官方 CLI 1.7.10 把国际站网关上的项目都当作可直接访问，与两个站点的错误码文档不一致；应用按文档处理，发布后再实际打开一次默认域名确认。
 
 来源：
 
@@ -160,7 +160,7 @@ COS 请求签名（临时密钥）：
 
 ## 需要的权限与配置步骤
 
-设置 › 网站发布 的每个凭据弹窗都列出「需要的权限」和编号的「配置步骤」，文字在 `src/modules/deploy/view/guides.ts`。平台改了界面或权限名，这里和 `guides.ts` 一起改。下表的「必需」按适配器实际调用的接口核对；标「未核实」的是文档没写清、要真机确认的。
+设置 › 网站发布 的每个凭据弹窗都列出「需要的权限」、编号的「配置步骤」（三步以内）和「谁能打开网站」，文字在 `src/modules/deploy/view/guides.ts`；EdgeOne 的访问规则跟着所选加速区域显示在区域选择下面。平台改了界面或权限名，这里和 `guides.ts` 一起改。下表的「必需」按适配器实际调用的接口核对；标「未核实」的是文档没写清、要真机确认的。
 
 ### Cloudflare
 
@@ -174,7 +174,7 @@ COS 请求签名（临时密钥）：
 - 前置条件：帐户已分配 `workers.dev` 子域名（Workers & Pages 页面的 Your subdomain），否则保存时校验失败。
 - 可选项：客户端 IP 筛选；有效期可选不过期、7 天、30 天、90 天、1 年或自定义。令牌只在创建后显示一次。
 - Token 的权限不会超过创建者在该帐户里的成员角色；Workers Editor 成员角色不能创建或删除 Worker。
-- 中文界面的「创建令牌」「令牌名称」「策略」「包括」「所有帐户」「搜索权限组」「开发人员平台」按用户截图核对；「帐户设置」「Workers 脚本」等其余中文权限名**未核实**，Cloudflare 没有中文版开发者文档。模板链接预选 `account_settings` 读取是否生效**未核实**：截图只显示「开发人员平台」里选中 1 项，所以步骤写成「没有预选上就自己加」。
+- 中文界面的「API 令牌」（用户设置 › API 凭据）「创建令牌」「令牌名称」「策略」「包括」「所有帐户」「搜索权限组」「开发人员平台」按用户截图（2026-12-16）核对，模板链接打开后令牌名称已填好，「开发人员平台」显示选中 1 项；「帐户设置」「Workers 脚本」等其余中文权限名**未核实**，Cloudflare 没有中文版开发者文档。模板链接预选 `account_settings` 读取是否生效**未核实**：截图只显示「开发人员平台」里选中 1 项，所以步骤写成「没有预选上就自己加」。
 
 来源：
 
@@ -183,7 +183,7 @@ COS 请求签名（临时密钥）：
 - [Create Worker Assets Upload Session（可接受 Workers Admin、Workers Scripts Write）](https://developers.cloudflare.com/api/workers/assets/upload/methods/create-session/)
 - [Upload Worker](https://developers.cloudflare.com/api/resources/workers/subresources/scripts/methods/update/)、[Delete Worker](https://developers.cloudflare.com/api/resources/workers/subresources/scripts/methods/delete/)
 - [Workers 角色与权限](https://developers.cloudflare.com/workers/authorization/workers/)
-- [workers.dev 子域名](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/)
+- [workers.dev 子域名](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/)（「When enabled, your `workers.dev` URL is available publicly」：默认公开）
 
 ### Netlify
 
@@ -196,12 +196,14 @@ COS 请求签名（临时密钥）：
 
 - 新建站点用 `POST /api/v1/sites`，按 API 参考默认建在个人团队（personal team）。
 - 步骤：User settings › Applications › Personal access tokens › New access token → 填描述 → 需要时勾选 SAML → 选 Expiration → Generate token → 复制（离开页面后看不到）。Expiration 的具体选项**未核实**。
-- 修改 Netlify 密码会让所有 Personal access token 失效。
+- 重置 Netlify 密码会让之前创建的所有 Personal access token 失效。
+- 访客打不开（实测 2026-12-16 返回 401）：Project visibility。2026 年 7 月 28 日及以后创建的团队默认「Private for new projects」，只在按额度计费的 Free、Personal、Pro 方案上有这个设置，通过 API 新建的项目同样适用；没有权限的访客看到 Netlify 的无权访问页面。团队默认值在 Team settings › General › Visitor access › Default project visibility（Private for new projects / Public for new projects / Private for all projects，最后一项下任何项目都不能公开）；单个项目在 Project configuration › General › Visitor access › Project visibility，或在有过一次成功的正式部署后点「Make public」。Team Owner 和有该项目权限的 Developer 能改。预览部署单独设置，默认仍是私有。2026-11-18 起逐步给新用户上线的新版界面里，这个设置在 Manage › 应用 › Who can see it。site 对象里没有可见性字段，也没有公开项目的 API，应用只能如实说明，由用户在控制台改。
 
 来源：
 
 - [Get started with the Netlify API（创建 Personal access token）](https://docs.netlify.com/api-and-cli-guides/api-guides/get-started-with-api/)
 - [Roles and permissions](https://docs.netlify.com/manage/accounts-and-billing/team-management/roles-and-permissions/)
+- [Project visibility](https://docs.netlify.com/manage/security/secure-access-to-sites/project-visibility/)、[更新日志：新项目默认私有（2026-07-28）](https://www.netlify.com/changelog/2026-07-28-start-with-private-project-urls/)、[新版界面（2026-11-18）](https://www.netlify.com/changelog/2026-11-18-new-netlify-experience/)
 - [Netlify Open API 参考（createSite）](https://open-api.netlify.com/)
 
 ### Vercel
@@ -212,7 +214,8 @@ COS 请求签名（临时密钥）：
 | 团队角色 Owner 或 Member                       | 发布到团队时 | 两者都自带 Create Project 和 Full Production Deployment。Developer 要团队另加这两个权限组才能新建项目、直接发布到生产环境。团队角色只在 Pro 和 Enterprise 方案里有，个人 Hobby 账号不受影响。 |
 
 - `teamId`：团队 Scope 的 Token 不需要；Full Account Token 默认作用于默认团队，要发布到别的团队时传 `teamId`（团队 Settings › General）。
-- 步骤：Account Settings › Tokens → 填名称 → 选 Scope → 选 Expiration → Create Token → 复制（只显示一次）。
+- 步骤：Account Settings › Tokens → 填名称 → 选 Scope（Full Account，或选团队后保留 All Projects）→ 选有效期 → Create → 复制（只显示一次，以 `vcp_` 开头）。按钮文案按文档是「Create」。
+- 访客打不开（实测 2026-12-16 跳到 Vercel 登录页）：Deployment Protection。新项目默认 Standard Protection + Vercel Authentication，「Protects all deployments except production domains」，并且「the production generated deployment URL becomes restricted」：带随机后缀的部署地址（部署返回的 `url`）要登录 Vercel，正式域名（项目名.vercel.app 或绑定的域名）公开。设置在项目 Settings › Deployment Protection › Vercel Authentication，只有 Owner、Member 能改；不需要改，展示正式域名即可。正式域名从部署的 `alias` 读（`readyState` 为 READY、`aliasAssigned` 为 true 后），或 `GET /v9/projects/{id}/domains?production=true`；`.vercel.app` 名字先到先得，不要自己拼。
 - **未核实**：团队 Scope 的 Token 调 `GET /v2/user` 是否成功（文档对权限不足的 Token 只描述返回有限字段）；Expiration 的具体选项。
 
 来源：
@@ -220,6 +223,7 @@ COS 请求签名（临时密钥）：
 - [Access tokens](https://vercel.com/docs/accounts/access-tokens)
 - [Access Roles 与权限组](https://vercel.com/docs/rbac/access-roles)
 - [Find your team ID](https://vercel.com/docs/accounts#find-your-team-id)
+- [Deployment Protection](https://vercel.com/docs/deployment-protection)、[Vercel Authentication](https://vercel.com/docs/deployment-protection/methods-to-protect-deployments/vercel-authentication)、[Get a deployment（alias、aliasAssigned）](https://vercel.com/docs/rest-api/deployments/get-a-deployment-by-id-or-url)
 
 ### EdgeOne 国际站与中国站
 
@@ -234,7 +238,9 @@ COS 请求签名（临时密钥）：
 - 国际站步骤（英文界面）：Makers 控制台 → API Token 标签页 → Create API Token → 填 Token description → 选过期时间 → Submit。国际站文档没给 API Token 标签页的直达地址，按钮打开 Makers 控制台首页；`?tab=api` 在国际站是否可用**未核实**。
 - 中国站步骤（中文界面）：Makers 控制台切到「API Token」标签页 → 单击「创建 API Token」→ 填「Token 描述」→ 选「过期时间」→ 单击「提交」。按钮直接打开中国站文档给出的 `?tab=api` 地址。
 - Token 是否只显示一次、每个空间能建几个 Token：**未核实**。
-- 加速区域：全球（含中国大陆，API 值 `global`）、海外（不含中国大陆，`overseas`）、中国大陆（`mainland`）。区域含中国大陆时，自定义域名要先完成工信部备案；在中国大陆网络下默认域名只能用系统生成的预览链接访问，有效期 3 小时，过期返回 401。
+- 产品名：2026-06-09 起 EdgeOne Pages 改名 EdgeOne Makers，控制台菜单、文档和 CLI（`edgeone makers`）都叫 Makers，账号和项目不变。
+- 加速区域：控制台叫「全球可用区（含中国大陆）」（API 值 `global`）、「全球可用区（不含中国大陆）」（`overseas`）、「中国大陆可用区」（`mainland`），弹窗里简写为「全球含大陆」「全球不含大陆」「中国大陆」。
+- 访客打不开（实测 2026-12-16 中国站默认域名返回 401）：错误码文档「401 - 鉴权信息失效」写明，区域含中国大陆时「须使用系统生成的预览链接进行访问」，链接 3 小时后失效、返回 401，对所有访客都一样；新链接在控制台项目概览右上角「预览」生成。区域不含中国大陆时，「非中国大陆网络环境可直接访问，中国大陆网络环境将返回 401 错误」。国际站规则相同。长期公开要绑定自定义域名，区域含中国大陆时域名要先完成工信部备案，不含中国大陆不用备案。中国站的域名概览页把这条写成按访客网络区分，与错误码页说法不完全一致，以错误码页和实测为准。
 - 设置分成两个平台之前保存的 EdgeOne 凭据按国际站读取（旧记录里的站点字段被丢弃）。当时如果存的是中国站 Token，要在「EdgeOne 中国站」重新添加，再移除国际站那条。
 
 来源：
@@ -242,6 +248,7 @@ COS 请求签名（临时密钥）：
 - [API Token（国际站）](https://pages.edgeone.ai/document/api-token)、[API Token（中国站）](https://cloud.tencent.com/document/product/1552/127422)
 - [访问权限（国际站）](https://pages.edgeone.ai/document/access-permission)、[访问权限（中国站）](https://cloud.tencent.com/document/product/1552/140779)
 - [域名概览（国际站）](https://pages.edgeone.ai/document/domain-overview)、[域名与加速区域（中国站）](https://cloud.tencent.com/document/product/1552/127403)
+- [错误码（中国站，401 鉴权信息失效）](https://cloud.tencent.com/document/product/1552/127391)、[Error codes（国际站）](https://pages.edgeone.ai/document/error-codes)、[改名公告](https://pages.edgeone.ai/resources/announcement-makers-rename)
 
 ## 获取凭据
 

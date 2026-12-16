@@ -137,7 +137,6 @@ export async function prepareDeploy(
 
 const checkAfter = '发布完会实际打开一次确认。';
 
-/** Who will be able to open the site, as far as is known before publishing. */
 export function expectedAccess({ provider, existing, credential }: PreparedDeploy) {
   const last = existing?.lastState.access;
   if (last) return `上次发布后：${last.note}`;
@@ -150,14 +149,11 @@ export function expectedAccess({ provider, existing, credential }: PreparedDeplo
     case 'vercel':
       return `保存的是 Vercel 的正式地址，默认任何人都能打开；每次部署的单独地址要登录 Vercel 才能打开。${checkAfter}`;
     case 'edgeone-china':
+    case 'edgeone':
       if (existing?.customDomain) return `通过已绑定的自定义域名 ${existing.customDomain} 访问。`;
       if (area === 'overseas')
         return '中国大陆以外的网络可以直接打开；在中国大陆网络下打开会返回 401。';
-      return 'EdgeOne 中国站的默认域名只能用预览链接打开，预览链接约 3 小时后失效；要长期公开访问，需要绑定已备案的自定义域名。';
-    case 'edgeone':
-      if (area === 'overseas')
-        return '中国大陆以外的网络可以直接打开；在中国大陆网络下打开会返回 401。';
-      return `EdgeOne 的默认域名可以直接打开，${checkAfter}`;
+      return `加速区域含中国大陆时，EdgeOne 的默认域名只能用预览链接打开，预览链接约 3 小时后失效；要长期公开访问，需要绑定已备案的自定义域名。${checkAfter}`;
   }
 }
 
@@ -252,10 +248,11 @@ export async function runDeploy(
     },
   });
   context.progress('已发布');
+  const needsPreview = access.kind === 'preview';
   return {
     site,
-    previewUrl: result.previewUrl,
-    previewExpiresAt: result.previewExpiresAt,
+    previewUrl: needsPreview ? result.previewUrl : undefined,
+    previewExpiresAt: needsPreview ? result.previewExpiresAt : undefined,
   };
 }
 

@@ -1,4 +1,4 @@
-import type { SiteProvider } from '../contract';
+import { providerNames, type SiteProvider } from '../contract';
 
 export interface DeployFailure {
   provider: SiteProvider | null;
@@ -83,4 +83,22 @@ export function failureOutcome(error: unknown, provider: SiteProvider | null, st
   const failure =
     error instanceof DeployError ? error.failure : networkFailure(provider, stage, error).failure;
   return { ok: false as const, error: failure };
+}
+
+const tokenRejected = new Set([400, 401, 403]);
+
+export function plainCredentialRefusal(
+  failure: DeployFailure,
+  provider: SiteProvider,
+  lookup = false,
+): string | null {
+  if (failure.status === null) return null;
+  const name = providerNames[provider];
+  const original = failure.message ? `（${name} 原文：${failure.message}）` : '';
+  const codes = failure.code?.split(',') ?? [];
+  if (provider === 'cloudflare' && codes.some((code) => code === '7000' || code === '7003'))
+    return `Cloudflare 找不到这个 Account ID，或这个 Token 没有这个帐户的权限，请核对 Account ID。${original}`;
+  if (!tokenRejected.has(failure.status)) return null;
+  if (lookup) return 'Token 无效，或没有「帐户设置 · 读取」权限';
+  return `${name} 不接受这个 Token：可能没复制完整、已过期、已删除，或缺少上面列出的权限。${original}`;
 }

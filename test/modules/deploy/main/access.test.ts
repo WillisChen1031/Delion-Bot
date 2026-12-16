@@ -96,13 +96,46 @@ describe('siteAccessAfterDeploy', () => {
   it('keeps what the platform settings already decide and does not open the address', async () => {
     const platform = fakePlatform();
     const access = await siteAccessAfterDeploy(
+      'edgeone',
+      'https://site.edgeone.app',
+      { kind: 'regional', checked: false, note: '中国大陆网络下打开会返回 401' },
+      signal(),
+    );
+    expect(access).toMatchObject({ kind: 'regional', checked: false });
+    expect(platform.calls).toEqual([]);
+  });
+
+  it('confirms a preview-only site when the plain address answers 401', async () => {
+    fakePlatform().on('GET', 'https://site.edgeone.run/', status(401));
+    const access = await siteAccessAfterDeploy(
       'edgeone-china',
       'https://site.edgeone.run',
       { kind: 'preview', checked: false, note: '只能用预览链接' },
       signal(),
     );
-    expect(access).toMatchObject({ kind: 'preview', note: '只能用预览链接' });
-    expect(platform.calls).toEqual([]);
+    expect(access).toMatchObject({ kind: 'preview', checked: true, note: '只能用预览链接' });
+  });
+
+  it('calls a preview-only site public when the plain address opens without a link', async () => {
+    fakePlatform().on('GET', 'https://site.edgeone.app/', status(200));
+    const access = await siteAccessAfterDeploy(
+      'edgeone',
+      'https://site.edgeone.app',
+      { kind: 'preview', checked: false, note: '只能用预览链接' },
+      signal(),
+    );
+    expect(access).toMatchObject({ kind: 'public', checked: true });
+  });
+
+  it('keeps the preview rule unconfirmed when this computer cannot reach the address', async () => {
+    fakePlatform();
+    const access = await siteAccessAfterDeploy(
+      'edgeone',
+      'https://site.edgeone.app',
+      { kind: 'preview', checked: false, note: '只能用预览链接' },
+      signal(),
+    );
+    expect(access).toMatchObject({ kind: 'preview', checked: false, note: '只能用预览链接' });
   });
 
   it('falls back to the platform settings when this computer cannot reach the address', async () => {

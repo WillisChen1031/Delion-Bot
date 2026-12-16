@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { hostPorts } from '../../../../src/core/ports';
 import {
+  plainCredentialRefusal,
   DeployError,
   failureOutcome,
   localFailure,
@@ -122,5 +123,42 @@ describe('send', () => {
     expect(await json(endpoint, 'https://a.test', {}, reader)).toEqual({ id: 'd1' });
     fetch.mockResolvedValueOnce(new Response(''));
     expect(await json(endpoint, 'https://a.test', {}, reader)).toBeNull();
+  });
+});
+
+describe('plainCredentialRefusal', () => {
+  it('says in plain words why Cloudflare refused the token or the Account ID', () => {
+    const headers = platformFailure('cloudflare', 'verify', 400, '6003', 'Invalid request headers');
+    expect(plainCredentialRefusal(headers.failure, 'cloudflare')).toBe(
+      'Cloudflare 不接受这个 Token：可能没复制完整、已过期、已删除，或缺少上面列出的权限。（Cloudflare 原文：Invalid request headers）',
+    );
+    const route = platformFailure('cloudflare', 'verify', 400, '7003', 'Could not route to /x');
+    expect(plainCredentialRefusal(route.failure, 'cloudflare')).toMatch(
+      /^Cloudflare 找不到这个 Account ID.*（Cloudflare 原文：Could not route to \/x）$/,
+    );
+    const lookup = platformFailure('cloudflare', 'accounts', 403, '10000', 'Authentication error');
+    expect(plainCredentialRefusal(lookup.failure, 'cloudflare', true)).toBe(
+      'Token 无效，或没有「帐户设置 · 读取」权限',
+    );
+  });
+
+  it('covers the other platforms and leaves network, local and server errors alone', () => {
+    const denied = platformFailure('netlify', 'verify', 401, null, 'Access Denied');
+    expect(plainCredentialRefusal(denied.failure, 'netlify')).toMatch(/^Netlify 不接受这个 Token/);
+    expect(
+      plainCredentialRefusal(
+        networkFailure('vercel', 'verify', withCode('ECONNRESET')).failure,
+        'vercel',
+      ),
+    ).toBeNull();
+    expect(
+      plainCredentialRefusal(localFailure('verify', 'no subdomain').failure, 'cloudflare'),
+    ).toBeNull();
+    expect(
+      plainCredentialRefusal(
+        platformFailure('vercel', 'verify', 500, null, 'boom').failure,
+        'vercel',
+      ),
+    ).toBeNull();
   });
 });

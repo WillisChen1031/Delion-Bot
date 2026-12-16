@@ -132,7 +132,7 @@ describe('deploy', () => {
     });
   });
 
-  it('reuses the registered project and needs no preview link on the global site', async () => {
+  it('reuses the registered project and signs a preview link on the global site too', async () => {
     const edge = gateway(global).step(
       'DescribePagesCosTempToken',
       reply({
@@ -152,23 +152,33 @@ describe('deploy', () => {
       .step(
         'DescribePagesProjects',
         reply({
-          Projects: [{ ProjectId: 'pages-9', Name: 'kept', PresetDomain: 'kept.edgeone.app' }],
+          Projects: [
+            {
+              ProjectId: 'pages-9',
+              Name: 'kept',
+              PresetDomain: 'kept.edgeone.app',
+              Area: 'global',
+            },
+          ],
         }),
-      );
+      )
+      .step('DescribePagesEncipherToken', reply({ Token: 'tok', Timestamp: 1765890000 }));
 
     const result = await edgeone.deploy(
       { token: 'fake', area: 'global' },
       { name: 'ignored', files: [file('index.html', 'x')], spa: false, projectRef: 'pages-9' },
       context(),
     );
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       projectRef: 'pages-9',
       name: 'kept',
       url: 'https://kept.edgeone.app',
       customDomain: null,
       deployId: 'dep-2',
-      access: { kind: 'public', checked: false, note: 'EdgeOne 的默认域名可以直接打开。' },
+      previewUrl: 'https://kept.edgeone.app?eo_token=tok&eo_time=1765890000',
+      access: { kind: 'preview', checked: false },
     });
+    expect(edge.platform.pending()).toEqual([]);
   });
 
   async function chinaDeploy(project: Record<string, unknown>) {

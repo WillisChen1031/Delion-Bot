@@ -42,7 +42,7 @@ Report the `url` (the address visitors should use) and, when present, `customDom
 
 - `public`: an anonymous visit opened it, or the platform settings leave it open.
 - `restricted`: visitors get a login page or 401. The note names the platform setting to change; the user changes it on the platform themselves.
-- `preview` (EdgeOne 中国站): `url` only opens through `previewUrl`, which stops working at `previewExpiresAt` (about 3 hours). Give the user `previewUrl` and when it expires, and say the 网站 page has 打开预览链接 and 复制预览链接 for a fresh one. Lasting public access needs a custom domain with ICP filing (备案) bound in EdgeOne.
+- `preview` (EdgeOne, either site, when the project's zone includes mainland China): `url` only opens through `previewUrl`, which stops working at `previewExpiresAt` (about 3 hours). Give the user `previewUrl` and when it expires, and say the 网站 page has 打开预览链接 and 复制预览链接 for a fresh one. Lasting public access needs a custom domain with ICP filing (备案) bound in EdgeOne.
 - `regional`: networks outside mainland China can open it; mainland networks get 401.
 - `unchecked`: this computer could not open it, so nobody knows yet.
 

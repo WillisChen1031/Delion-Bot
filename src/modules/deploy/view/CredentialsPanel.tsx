@@ -31,11 +31,14 @@ import {
   type SiteProvider,
 } from '../contract';
 import { credentialsKey, deployClient, useCredentialStatus } from './client';
-import { guides, type Guide } from './guides';
+import { edgeoneAreaNotes, guides, type Guide } from './guides';
 
-const accountIdPlace =
-  'Account ID 在 Cloudflare 控制台 Workers & Pages 页面右侧的 Account Details 里。';
-const areaLabels = { global: '全球', overseas: '海外', mainland: '中国大陆' } as const;
+const accountIdPlace = 'Account ID 在 Cloudflare 的 Workers & Pages 页面 Account Details 里。';
+const areaLabels = {
+  global: '全球含大陆',
+  overseas: '全球不含大陆',
+  mainland: '中国大陆',
+} as const;
 const none = 'none';
 
 function useCredentialMutation<T>(run: (input: T) => Promise<CredentialStatus>) {
@@ -279,7 +282,7 @@ function CredentialDialog({ provider, onClose }: { provider: SiteProvider; onClo
           )}
           {provider === 'vercel' && (
             <Field
-              hint="个人账号，或 Token 的 Scope 已选团队时留空；Full Account Token 发布到团队时，填团队 Settings › General 里的 Team ID。"
+              hint="个人账号或 Scope 已选团队时留空。Full Account Token 要发布到团队时，填团队 Settings › General 里的 Team ID。"
               label="Team ID（可选）"
             >
               <Input
@@ -305,8 +308,7 @@ function CredentialDialog({ provider, onClose }: { provider: SiteProvider; onClo
                 value={area}
               />
               <span className="text-ui-subhead text-ink-2">
-                新建项目时使用。全球包含中国大陆，海外不含中国大陆。区域含中国大陆时，自定义域名要先完成工信部备案，默认域名在大陆只能用
-                3 小时有效的预览链接访问。
+                新建项目时使用。{edgeoneAreaNotes[area]}
               </span>
             </div>
           )}
@@ -352,6 +354,12 @@ function GuideDetails({ guide }: { guide: Guide }) {
           ))}
         </ol>
       </section>
+      {guide.access && (
+        <section className="grid gap-2">
+          <h3 className="text-ui-headline text-ink">谁能打开网站</h3>
+          <p className="text-ink-2">{guide.access}</p>
+        </section>
+      )}
     </div>
   );
 }
