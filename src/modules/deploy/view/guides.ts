@@ -41,7 +41,7 @@ export const guides: Record<SiteProvider, Guide> = {
     ],
     steps: [
       '第一次用 Workers 的账号，先在 Cloudflare 控制台打开一次 Workers & Pages，确认页面上已分配 workers.dev 子域名。',
-      '点下面的按钮打开「创建令牌」页面，令牌名称和 Workers 脚本「编辑」权限已经预填好。',
+      '点上面的「前往 Cloudflare 创建 Token」打开「创建令牌」页面，令牌名称和 Workers 脚本「编辑」权限已经预填好。',
       '在「策略」里保留「包括」，帐户选「所有帐户」，或只选要发布到的那个帐户。',
       '想自动读出 Account ID，还要有帐户设置「读取」。没有预选上的话，在「搜索权限组」里搜「帐户设置」，选「读取」。',
       'IP 限制和有效期按需设置。设了有效期，到期后要回来更换 Token。',
@@ -69,7 +69,7 @@ export const guides: Record<SiteProvider, Guide> = {
       },
     ],
     steps: [
-      '点下面的按钮打开 Netlify 的 User settings › Applications › Personal access tokens。',
+      '点上面的「前往 Netlify 创建 Token」打开 Netlify 的 User settings › Applications › Personal access tokens。',
       '点 New access token，填一个认得出的描述，例如 Delion Bot。',
       '团队用 SAML 登录时，勾选 Allow access to my SAML-based Netlify team。',
       '在 Expiration 选有效期，到期后要回来更换 Token。',
@@ -92,7 +92,7 @@ export const guides: Record<SiteProvider, Guide> = {
       },
     ],
     steps: [
-      '点下面的按钮打开 Vercel 的 Account Settings › Tokens。',
+      '点上面的「前往 Vercel 创建 Token」打开 Vercel 的 Account Settings › Tokens。',
       '在创建 Token 的表单里填名称，例如 Delion Bot。',
       'Scope 选 Full Account，或选要发布到的团队并保持 All Projects。',
       'Expiration 选有效期，到期后要回来更换 Token。',
@@ -104,7 +104,7 @@ export const guides: Record<SiteProvider, Guide> = {
     summary: '在国际站 Makers 控制台的 API Token 标签页创建，中国站的 Token 不能用。',
     permissions: [edgeoneToken, edgeoneCam],
     steps: [
-      '用腾讯云国际站账号登录，点下面的按钮打开 Makers 控制台。第一次使用要先开通 Makers。',
+      '用腾讯云国际站账号登录，点上面的「前往 EdgeOne 国际站 创建 Token」打开 Makers 控制台。第一次使用要先开通 Makers。',
       '切换到 API Token 标签页，点 Create API Token。',
       '填 Token description，例如 Delion Bot，选过期时间（1 天到 1 年），点 Submit。',
       '复制生成的 Token，到期后要回来更换。',
@@ -115,7 +115,7 @@ export const guides: Record<SiteProvider, Guide> = {
     summary: '在中国站 Makers 控制台的 API Token 标签页创建，国际站的 Token 不能用。',
     permissions: [edgeoneToken, edgeoneCam],
     steps: [
-      '用腾讯云中国站账号登录，点下面的按钮打开 Makers 控制台的 API Token 标签页。第一次使用要先开通 Makers。',
+      '用腾讯云中国站账号登录，点上面的「前往 EdgeOne 中国站 创建 Token」打开 Makers 控制台的 API Token 标签页。第一次使用要先开通 Makers。',
       '点「创建 API Token」。',
       '填写「Token 描述」，例如 Delion Bot，选「过期时间」（1 天到 1 年），点「提交」。',
       '复制生成的 Token，到期后要回来更换。',
