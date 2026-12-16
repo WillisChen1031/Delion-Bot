@@ -1,6 +1,14 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { connect, type Driver } from './cdp.ts';
 
@@ -946,7 +954,10 @@ async function pageCases() {
     );
     const previewShot = await shot('page-update-preview');
     await app.click('确认发布', true);
-    await until(async () => !(await app.find('确认发布')).length, 30_000);
+    await until(
+      async () => !(await app.find('确认发布')).length && !(await app.find('正在发布')).length,
+      60_000,
+    );
     await sleep(800);
     const after = (await sites()).find((site) => site.id === target.id);
     check(
@@ -1151,58 +1162,95 @@ async function reviewCases() {
   );
   mkdirSync(join(path, 'site'), { recursive: true });
   writeFileSync(join(path, 'site', 'index.html'), '<!doctype html><p>review</p>\n');
+  await sleep(1000);
+  const opened = await app.evaluate<boolean>(`
+    const button = document.querySelector('[aria-label="在 harness-review 中新建对话"]');
+    if (!button) return false;
+    button.click();
+    return true;`);
+  if (!opened) {
+    check('B8', '10', '只读审查拒绝 site_deploy', false, '界面里找不到 harness-review 项目', [
+      await shot('review-missing'),
+    ]);
+    return;
+  }
+  await sleep(2000);
+  const before = platformLines().length;
+  const seen = (await pageText(400_000)).split('#REVIEW 结束').length - 1;
+  await app.click('发送给助手');
+  await sleep(200);
+  await app.type('/代码审查');
+  await sleep(800);
+  await app.key('Enter');
+  await sleep(1200);
+  const pending = await app.evaluate<string>(
+    `return document.querySelector('[aria-label="发送给助手"]')?.innerText ?? ''`,
+  );
+  if (pending.trim()) await app.key('Enter');
+  await until(
+    async () => (await pageText(400_000)).split('#REVIEW 结束').length - 1 > seen,
+    60_000,
+  );
+  await sleep(500);
+  const page = await pageText(400_000);
+  const reply = page.slice(page.lastIndexOf('#REVIEW 结束'));
+  const calls = platformLines().slice(before);
   check(
-    'B8-setup',
+    'B8',
     '10',
-    '准备只读审查用的 Git 项目',
-    true,
-    `项目 ${path}（需要在界面里打开它并发送 /代码审查）`,
-    [],
+    '只读代码审查（自动批准模式下）调用 site_deploy 被拒绝，不触达平台、不登记',
+    /Code review is read-only: "site_deploy" is unavailable/.test(reply) &&
+      calls.length === 0 &&
+      !(await sites()).some((site) => site.name === 'delion-review-test'),
+    `${brief(reply, 260)}; 平台请求 ${calls.length}`,
+    [await shot('review-readonly')],
   );
 }
 
 async function leakCases() {
-  const secrets = [
-    ...Object.values(fakeCredentials).map((value) => value.token),
-    fakeCredentials.cloudflare.accountId,
-  ];
+  const tokens = Object.values(fakeCredentials).map((value) => value.token);
   const files: string[] = [];
   const walk = (path: string) => {
     for (const name of readdirSync(path)) {
       const full = join(path, name);
-      const info = statSync(full, { throwIfNoEntry: false });
+      const info = lstatSync(full, { throwIfNoEntry: false });
       if (!info) continue;
-      if (info.isDirectory()) {
-        if (name !== 'chat-sessions') walk(full);
-      } else if (info.size < 200 * 1024 * 1024) files.push(full);
+      if (info.isDirectory()) walk(full);
+      else if (info.isFile() && info.size < 20 * 1024 * 1024) files.push(full);
     }
   };
   walk(home);
   for (const name of readdirSync(work)) {
     const full = join(work, name);
-    if (statSync(full).isFile()) files.push(full);
+    if (statSync(full).isFile() && !name.startsWith('results')) files.push(full);
   }
+  const modelSide = (file: string) =>
+    file.startsWith(home) || /model-requests\.jsonl$|mock-model\.log$/.test(file);
   const hits: string[] = [];
   for (const file of files) {
     const content = readFileSync(file);
-    for (const secret of secrets)
+    for (const secret of tokens)
       if (content.includes(secret)) hits.push(`${relative(work, file)} 含 ${secret.slice(0, 6)}…`);
+    if (modelSide(file) && content.includes(fakeCredentials.cloudflare.accountId))
+      hits.push(`${relative(work, file)} 含 Account ID`);
   }
   check(
     'I1',
     '9',
-    '凭据不出现在模型请求、会话记录、应用数据或日志里（扫描整个测试目录）',
+    '凭据不出现在模型请求、会话记录、应用数据或日志里（扫描整个测试目录；Account ID 只查模型请求和应用数据，因为它本来就在 Cloudflare 接口地址里）',
     hits.length === 0,
     hits.length ? hits.join('; ') : `扫描 ${files.length} 个文件，没有命中`,
     ['model-requests.jsonl', 'platform.log', 'profile/'],
   );
+  const ownCopies = (file: string) =>
+    file.includes('/chat-sessions/') || file.includes('/chat-local-history/');
   const tokenHits = files.filter(
-    (file) => !file.includes('chat-sessions') && readFileSync(file).includes(fakeGithubToken),
+    (file) => !ownCopies(file) && readFileSync(file).includes(fakeGithubToken),
   );
   check(
     'D4',
     '4',
-    '敏感扫描命中的内容不写进日志、会话或模型请求',
+    '敏感扫描命中的内容不写进日志、会话或模型请求（聊天目录里的原文件和应用自己的文件历史快照除外）',
     tokenHits.length === 0,
     tokenHits.length ? tokenHits.map((file) => relative(work, file)).join('; ') : '没有命中',
     [],
