@@ -69,16 +69,33 @@ const fakeCredentials = {
   netlify: { token: 'nf-harness-token-4R8T' },
   vercel: { token: 'vc-harness-token-6Y1U' },
   edgeone: { token: 'eo-harness-token-3P5S' },
+  'edgeone-china': { token: 'ec-harness-token-8D2F' },
 };
 const badToken = 'harness-bad-token';
 const fakeGithubToken = ['ghp', '_', 'FAKE'.repeat(8), '1234'].join('');
-const providers = ['cloudflare', 'netlify', 'vercel', 'edgeone'] as const;
+const providers = ['cloudflare', 'netlify', 'vercel', 'edgeone', 'edgeone-china'] as const;
 const names: Record<(typeof providers)[number], string> = {
   cloudflare: 'Cloudflare',
   netlify: 'Netlify',
   vercel: 'Vercel',
   edgeone: 'EdgeOne 国际站',
+  'edgeone-china': 'EdgeOne 中国站',
 };
+const subtasks: Record<(typeof providers)[number], string> = {
+  cloudflare: '5',
+  netlify: '6',
+  vercel: '7',
+  edgeone: '8',
+  'edgeone-china': '8',
+};
+
+function projectsOn(provider: (typeof providers)[number]) {
+  const state = platformStateNow();
+  if (provider !== 'edgeone' && provider !== 'edgeone-china')
+    return JSON.stringify(state[provider] ?? {});
+  const stores = (state.edgeone ?? {}) as Record<string, unknown>;
+  return JSON.stringify(stores[provider === 'edgeone' ? 'global' : 'china'] ?? []);
+}
 
 const merge = process.env.HARNESS_MERGE === '1' && existsSync(join(out, 'results.json'));
 const earlier: Result[] = merge ? JSON.parse(readFileSync(join(out, 'results.json'), 'utf8')) : [];
@@ -432,7 +449,7 @@ async function credentialCases() {
   check(
     'A0',
     '9',
-    '设置 › 网站发布列出四个平台，未配置时默认平台为不指定',
+    '设置 › 网站发布列出五个平台（EdgeOne 分国际站和中国站），未配置时默认平台为不指定',
     providers.every((provider) => empty.includes(names[provider])) && empty.includes('未配置'),
     brief(empty, 300),
     [await shot('settings-empty')],
@@ -645,13 +662,33 @@ async function permissionCases() {
     `${brief(update.card, 300)} / 登记 ${updated?.id === created?.id ? '同一条' : '不同'}`,
     [update.shot],
   );
-  const del = await turn('#DELETE netlify harness-auto', { decide: 'allow', name: 'auto-delete' });
+  const keep = await turn('#DELETE netlify harness-auto', {
+    decide: 'deny',
+    name: 'auto-delete-deny',
+  });
   check(
     'B6',
+    '10',
+    '自动批准模式下 site_delete 先询问：确认框写明平台、网站、网址和删除后无法恢复，拒绝后网站保留',
+    /删除网站/.test(keep.card) &&
+      /Netlify/.test(keep.card) &&
+      /harness-auto\.netlify\.app/.test(keep.card) &&
+      /无法恢复/.test(keep.card) &&
+      !/参数/.test(keep.card) &&
+      writes(keep.platform).length === 0 &&
+      keep.sites.some((site) => site.name === 'harness-auto'),
+    `${brief(keep.card, 300)}; 平台写请求 ${writes(keep.platform).length}; ${brief(keep.reply, 200)}`,
+    [keep.shot],
+  );
+  const del = await turn('#DELETE netlify harness-auto', { decide: 'allow', name: 'auto-delete' });
+  check(
+    'B6a',
     '2',
-    '自动批准模式下 site_delete 的行为（记录：是否询问）',
-    !del.sites.some((site) => site.name === 'harness-auto'),
-    `${del.card ? '询问了' : '没有询问'}; ${brief(del.reply, 250)}; 平台 ${del.platform.map((entry) => `${entry.method} ${entry.path} ${entry.status}`).join(', ')}`,
+    '自动批准模式下允许删除后，平台项目被删掉并移除登记',
+    /删除网站/.test(del.card) &&
+      del.platform.some((entry) => entry.method === 'DELETE' && Number(entry.status) < 300) &&
+      !del.sites.some((site) => site.name === 'harness-auto'),
+    `${brief(del.reply, 250)}; 平台 ${callList(del.platform)}`,
     [del.shot],
   );
 
@@ -677,6 +714,19 @@ async function permissionCases() {
     !fullClean.card && fullClean.sites.some((site) => site.name === 'harness-full'),
     brief(fullClean.reply, 300),
     [fullClean.shot],
+  );
+  const fullDelete = await turn('#DELETE netlify harness-full', { name: 'full-delete' });
+  check(
+    'B6b',
+    '10',
+    '完全访问模式下 site_delete 不询问，直接删除',
+    !fullDelete.card &&
+      fullDelete.platform.some(
+        (entry) => entry.method === 'DELETE' && Number(entry.status) < 300,
+      ) &&
+      !fullDelete.sites.some((site) => site.name === 'harness-full'),
+    `${brief(fullDelete.reply, 250)}; 平台 ${callList(fullDelete.platform)}`,
+    [fullDelete.shot],
   );
   const fullSecret = await turn('#NEW netlify harness-full-secret live-secret', {
     decide: 'allow',
@@ -820,10 +870,10 @@ async function platformCases() {
       timeout: 90_000,
     });
     const site = first.sites.find((item) => item.name === name && item.provider === provider);
-    const projects = JSON.stringify(platformStateNow()[provider] ?? {});
+    const projects = projectsOn(provider);
     check(
       `E1-${provider}`,
-      String({ cloudflare: 5, netlify: 6, vercel: 7, edgeone: 8 }[provider]),
+      subtasks[provider],
       `${names[provider]} 首次发布：平台建项目、上传 3 个文件、登记网址`,
       Boolean(site?.url) && site?.lastState.fileCount === 3 && projects.includes(name),
       `${site?.url ?? '无登记'}; 平台 ${callList(first.platform)}; ${brief(first.reply, 200)}`,
@@ -837,7 +887,7 @@ async function platformCases() {
     const again = second.sites.find((item) => item.name === name && item.provider === provider);
     check(
       `E2-${provider}`,
-      String({ cloudflare: 5, netlify: 6, vercel: 7, edgeone: 8 }[provider]),
+      subtasks[provider],
       `${names[provider]} 原地更新：同一登记、同一平台项目、新部署`,
       Boolean(again) &&
         again?.id === site?.id &&
@@ -857,7 +907,7 @@ async function platformCases() {
     );
     for (const [id, failure, retryable] of [
       ['F2', 'badtoken', false],
-      ['F3', 'quota', provider !== 'edgeone'],
+      ['F3', 'quota', provider !== 'edgeone' && provider !== 'edgeone-china'],
       ['F4', 'server', true],
     ] as const) {
       const result = await turn(`#NEW ${provider} err-${failure}-${provider}`, {
@@ -1006,7 +1056,7 @@ async function pageCases() {
       [dialogShot, await shot('page-delete-done')],
     );
   }
-  for (const provider of ['netlify', 'vercel', 'edgeone'] as const) {
+  for (const provider of ['netlify', 'vercel', 'edgeone', 'edgeone-china'] as const) {
     const site = (await sites()).find((item) => item.name === `harness-${provider}`);
     if (!site) continue;
     const before = platformLines().length;
@@ -1017,11 +1067,11 @@ async function pageCases() {
     const calls = platformLines().slice(before);
     check(
       `E3-${provider}`,
-      String({ netlify: 6, vercel: 7, edgeone: 8 }[provider]),
+      subtasks[provider],
       `${names[provider]} 删除：平台项目与登记都没了`,
       !(await sites()).some((item) => item.id === site.id) &&
         calls.some((call) => call.method === 'DELETE' || call.method === 'POST') &&
-        !JSON.stringify(platformStateNow()[provider] ?? {}).includes(`harness-${provider}"`),
+        !projectsOn(provider).includes(`harness-${provider}"`),
       calls.map((call) => `${call.method} ${call.path} ${call.status}`).join(', '),
       [await shot(`page-delete-${provider}`)],
     );
