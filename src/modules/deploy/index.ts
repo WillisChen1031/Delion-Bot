@@ -27,6 +27,7 @@ import {
 } from './main/deploy';
 import { DeployError, plainCredentialRefusal } from './main/errors';
 import { visitorLink } from './main/links';
+import { permissionGaps } from './main/permissions';
 import { getSite, listSites } from './main/registry';
 import { removeSite } from './main/remove';
 import { openTokenPage } from './main/token-pages';
@@ -143,8 +144,12 @@ export const deployModule = defineModule({
     credentials: credentialStatus,
     async saveCredential(input) {
       try {
-        return await saveCredential(input, (provider, credential) =>
-          adapterFor(provider).verify(credential as never, AbortSignal.timeout(20_000)),
+        return await saveCredential(
+          input,
+          (provider, credential) =>
+            adapterFor(provider).verify(credential as never, AbortSignal.timeout(20_000)),
+          (provider, credential) =>
+            permissionGaps(provider, credential as never, AbortSignal.timeout(20_000)),
         );
       } catch (error) {
         throw credentialFailure(error, input.provider);

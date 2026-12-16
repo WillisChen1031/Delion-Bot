@@ -32,6 +32,7 @@ import {
 } from '../contract';
 import { credentialsKey, deployClient, useCredentialStatus } from './client';
 import { edgeoneAreaNotes, guides, type Guide } from './guides';
+import { PermissionGaps } from './PermissionGaps';
 
 const accountIdPlace = 'Account ID 在 Cloudflare 的 Workers & Pages 页面 Account Details 里。';
 const areaLabels = {
@@ -155,9 +156,11 @@ function CredentialDialog({ provider, onClose }: { provider: SiteProvider; onClo
   const [token, setToken] = useState('');
   const [extra, setExtra] = useState('');
   const [area, setArea] = useState<(typeof edgeoneAreas)[number]>('global');
-  const save = useCredentialMutation((input: CredentialInput) =>
-    deployClient.saveCredential(input),
-  );
+  const cache = useQueryClient();
+  const save = useMutation({
+    mutationFn: (input: CredentialInput) => deployClient.saveCredential(input),
+    onSuccess: (result) => cache.setQueryData(credentialsKey, result.status),
+  });
   const open = useMutation({ mutationFn: () => deployClient.openTokenPage(provider) });
   const lookup = useMutation({
     mutationFn: (apiToken: string) => deployClient.cloudflareAccounts(apiToken),
@@ -197,7 +200,7 @@ function CredentialDialog({ provider, onClose }: { provider: SiteProvider; onClo
     return { provider, token };
   };
   const ready = token.trim() && (provider !== 'cloudflare' || extra.trim());
-  const reset = () => save.isError && save.reset();
+  const reset = () => (save.isError || save.isSuccess) && save.reset();
   return (
     <Dialog onOpenChange={(open) => !open && !save.isPending && onClose()} open>
       <DialogContent size="lg">
@@ -224,7 +227,12 @@ function CredentialDialog({ provider, onClose }: { provider: SiteProvider; onClo
           className="mt-4 grid gap-4"
           onSubmit={(event) => {
             event.preventDefault();
-            if (!save.isPending && ready) save.mutate(input(), { onSuccess: onClose });
+            if (!save.isPending && ready)
+              save.mutate(input(), {
+                onSuccess: (result) => {
+                  if (!result.gaps.length) onClose();
+                },
+              });
           }}
         >
           <Field label="API Token">
@@ -312,10 +320,11 @@ function CredentialDialog({ provider, onClose }: { provider: SiteProvider; onClo
               </span>
             </div>
           )}
+          {save.data && <PermissionGaps result={save.data} />}
           {save.error && <ErrorText>{errorMessage(save.error)}</ErrorText>}
           <DialogFooter className="mt-0">
             <Button disabled={save.isPending} onClick={onClose} type="button" variant="secondary">
-              取消
+              {save.data ? '完成' : '取消'}
             </Button>
             <Button disabled={save.isPending || !ready} type="submit" variant="accent">
               {save.isPending ? '正在验证…' : '验证并保存'}

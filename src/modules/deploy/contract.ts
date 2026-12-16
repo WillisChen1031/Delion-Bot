@@ -105,6 +105,22 @@ const credentialStatus = z.object({
 
 export type CredentialStatus = z.infer<typeof credentialStatus>;
 
+const permissionGap = z.object({
+  name: z.string(),
+  need: z.string(),
+  why: z.string(),
+  required: z.boolean(),
+});
+
+export type PermissionGap = z.infer<typeof permissionGap>;
+
+const savedCredential = z.object({
+  gaps: z.array(permissionGap),
+  status: credentialStatus,
+});
+
+export type SavedCredential = z.infer<typeof savedCredential>;
+
 const preview = z.object({
   siteId: z.uuid(),
   provider: siteProvider,
@@ -136,7 +152,7 @@ export const deployContract = defineContract(
     copyLink: { input: z.uuid(), output: link },
     openPreview: { input: z.uuid(), output: link },
     credentials: { input: z.undefined(), output: credentialStatus },
-    saveCredential: { input: credentialInput, output: credentialStatus },
+    saveCredential: { input: credentialInput, output: savedCredential },
     removeCredential: { input: siteProvider, output: credentialStatus },
     setDefault: { input: siteProvider.nullable(), output: credentialStatus },
     cloudflareAccounts: {

@@ -174,7 +174,7 @@ COS 请求签名（临时密钥）：
 - 前置条件：帐户已分配 `workers.dev` 子域名（Workers & Pages 页面的 Your subdomain），否则保存时校验失败。
 - 可选项：客户端 IP 筛选；有效期可选不过期、7 天、30 天、90 天、1 年或自定义。令牌只在创建后显示一次。
 - Token 的权限不会超过创建者在该帐户里的成员角色；Workers Editor 成员角色不能创建或删除 Worker。
-- 中文界面的「API 令牌」（用户设置 › API 凭据）「创建令牌」「令牌名称」「策略」「包括」「所有帐户」「搜索权限组」「开发人员平台」按用户截图（2026-12-16）核对，模板链接打开后令牌名称已填好，「开发人员平台」显示选中 1 项；「帐户设置」「Workers 脚本」等其余中文权限名**未核实**，Cloudflare 没有中文版开发者文档。模板链接预选 `account_settings` 读取是否生效**未核实**：截图只显示「开发人员平台」里选中 1 项，所以步骤写成「没有预选上就自己加」。
+- 中文界面（2026-12-16 在已登录的控制台核对）：用户设置 › API 凭据 › API 令牌 › 「创建令牌」。模板链接打开后「令牌名称」已填 Delion Bot，「编辑 帐户 策略」为「包括」「所有帐户」，两项权限都已勾好：「开发人员平台」里的「Workers 脚本」「编辑」和「帐户和账单」里的「帐户设置」「读取」。其他还有「令牌过期时间」（无过期时间、7 天、30 天、90 天、1 年、自定义）和「客户端 IP 地址过滤」。页面底部按钮是「继续以显示摘要」，摘要页「令牌摘要」再点「创建令牌」。编辑已有令牌的页面叫「更新令牌」，「添加新策略」可加 Account、Zone、User 策略。
 
 来源：
 
@@ -195,9 +195,9 @@ COS 请求签名（临时密钥）：
 | Allow access to my SAML-based Netlify team    | 可选   | 只有团队用 SAML 单点登录时才需要。                                                                                      |
 
 - 新建站点用 `POST /api/v1/sites`，按 API 参考默认建在个人团队（personal team）。
-- 步骤：User settings › Applications › Personal access tokens › New access token → 填描述 → 需要时勾选 SAML → 选 Expiration → Generate token → 复制（离开页面后看不到）。Expiration 的具体选项**未核实**。
+- 步骤：User settings › Applications › Personal access tokens › New access token → 填描述 → 需要时勾选 SAML → 选 Expiration → Generate token → 复制（离开页面后看不到）。2026-12-16 在已登录的控制台核对：创建页标题「Create a new personal access token」，分 Generate token、Copy token 两步，Expiration 默认 7 天；不用 SAML 的团队不显示 SAML 选项。Expiration 的其他选项未展开查看。
 - 重置 Netlify 密码会让之前创建的所有 Personal access token 失效。
-- 访客打不开（实测 2026-12-16 返回 401）：Project visibility。2026 年 7 月 28 日及以后创建的团队默认「Private for new projects」，只在按额度计费的 Free、Personal、Pro 方案上有这个设置，通过 API 新建的项目同样适用；没有权限的访客看到 Netlify 的无权访问页面。团队默认值在 Team settings › General › Visitor access › Default project visibility（Private for new projects / Public for new projects / Private for all projects，最后一项下任何项目都不能公开）；单个项目在 Project configuration › General › Visitor access › Project visibility，或在有过一次成功的正式部署后点「Make public」。Team Owner 和有该项目权限的 Developer 能改。预览部署单独设置，默认仍是私有。2026-11-18 起逐步给新用户上线的新版界面里，这个设置在 Manage › 应用 › Who can see it。site 对象里没有可见性字段，也没有公开项目的 API，应用只能如实说明，由用户在控制台改。
+- 访客打不开（实测 2026-12-16 返回 401）：Project visibility。2026 年 7 月 28 日及以后创建的团队默认「Private for new projects」，只在按额度计费的 Free、Personal、Pro 方案上有这个设置，通过 API 新建的项目同样适用；没有权限的访客看到 Netlify 的无权访问页面。团队默认值在 Team settings › General › Visitor access › Default project visibility，点 Edit settings 后三个选项是「Private for new projects」「Private for all projects」「Public」（2026-12-16 在已登录的控制台核对；「Private for all projects」下任何项目都不能公开，「Public」也只影响之后新建的项目）；单个项目在 Project configuration › General › Visitor access › Project visibility，或在有过一次成功的正式部署后点「Make public」。Team Owner 和有该项目权限的 Developer 能改。预览部署单独设置，默认仍是私有。2026-11-18 起逐步给新用户上线的新版界面里，这个设置在 Manage › 应用 › Who can see it。site 对象里没有可见性字段，也没有公开项目的 API，应用只能如实说明，由用户在控制台改。
 
 来源：
 
@@ -214,7 +214,7 @@ COS 请求签名（临时密钥）：
 | 团队角色 Owner 或 Member                       | 发布到团队时 | 两者都自带 Create Project 和 Full Production Deployment。Developer 要团队另加这两个权限组才能新建项目、直接发布到生产环境。团队角色只在 Pro 和 Enterprise 方案里有，个人 Hobby 账号不受影响。 |
 
 - `teamId`：团队 Scope 的 Token 不需要；Full Account Token 默认作用于默认团队，要发布到别的团队时传 `teamId`（团队 Settings › General）。
-- 步骤：Account Settings › Tokens → 填名称 → 选 Scope（Full Account，或选团队后保留 All Projects）→ 选有效期 → Create → 复制（只显示一次，以 `vcp_` 开头）。按钮文案按文档是「Create」。
+- 步骤：Account Settings › Tokens → Create Token → 填 Token Name → 选 Scope（Full Account，或选团队后选 All Projects）→ 选 Expiration → Create Token → 复制（只显示一次，以 `vcp_` 开头）。2026-12-16 在已登录的控制台核对：Scope 下拉里是各个团队和 Full Account，团队再展开是 All Projects 和该团队的单个项目；`/account/tokens` 会跳到 `/account/settings/tokens`。
 - 访客打不开（实测 2026-12-16 跳到 Vercel 登录页）：Deployment Protection。新项目默认 Standard Protection + Vercel Authentication，「Protects all deployments except production domains」，并且「the production generated deployment URL becomes restricted」：带随机后缀的部署地址（部署返回的 `url`）要登录 Vercel，正式域名（项目名.vercel.app 或绑定的域名）公开。设置在项目 Settings › Deployment Protection › Vercel Authentication，只有 Owner、Member 能改；不需要改，展示正式域名即可。正式域名从部署的 `alias` 读（`readyState` 为 READY、`aliasAssigned` 为 true 后），或 `GET /v9/projects/{id}/domains?production=true`；`.vercel.app` 名字先到先得，不要自己拼。
 - **未核实**：团队 Scope 的 Token 调 `GET /v2/user` 是否成功（文档对权限不足的 Token 只描述返回有限字段）；Expiration 的具体选项。
 
@@ -235,8 +235,8 @@ COS 请求签名（临时密钥）：
 | 子账号的 CAM 授权 | 用子账号时 | 主账号默认拥有全部权限；子账号、协作者和角色要管理员授权后才能用控制台或 CLI。`QcloudTEOFullAccess` 为全部权限；自定义策略至少要 `teo:CreatePagesResources`、`teo:ModifyPagesResources`，删除还要 `teo:DeletePagesResources`；`QcloudTEOReadOnlyAccess` 只读。**未核实**：子账号创建的 API Token 调网关时是否也受这些策略限制，文档没写。 |
 
 - 前置条件：第一次使用要在控制台开通 Makers（中国站文档写明开通后自动获得免费套餐）。是否要求实名认证**未核实**。
-- 国际站步骤（英文界面）：Makers 控制台 → API Token 标签页 → Create API Token → 填 Token description → 选过期时间 → Submit。国际站文档没给 API Token 标签页的直达地址，按钮打开 Makers 控制台首页；`?tab=api` 在国际站是否可用**未核实**。
-- 中国站步骤（中文界面）：Makers 控制台切到「API Token」标签页 → 单击「创建 API Token」→ 填「Token 描述」→ 选「过期时间」→ 单击「提交」。按钮直接打开中国站文档给出的 `?tab=api` 地址。
+- 国际站步骤（英文界面）：Makers 控制台 → API Token 标签页 → Create API Token → 填 Token description → 选过期时间 → Submit。国际站文档没给 API Token 标签页的直达地址，按钮打开 Makers 控制台首页。2026-12-16 用户浏览器没登录国际站，国际站界面**未核实**；按中国站的结构，API Token 可能也在 Makers 的 Settings 里。
+- 中国站步骤（中文界面，2026-12-16 在已登录的控制台核对）：EdgeOne › 服务总览 › Makers › 「设置」›「API Token」→ 单击「创建 API Token」→ 填「Token 描述」→ 选「过期时间」→ 单击「提交」。中国站文档给出的 `pages?tab=api` 会跳到 `makers?tab=api`，那里也有「创建 API Token」，但列表显示「暂无数据」，已有的 Token 看不到，所以按钮改为打开 `makers?tab=settings`。
 - Token 是否只显示一次、每个空间能建几个 Token：**未核实**。
 - 产品名：2026-06-09 起 EdgeOne Pages 改名 EdgeOne Makers，控制台菜单、文档和 CLI（`edgeone makers`）都叫 Makers，账号和项目不变。
 - 加速区域：控制台叫「全球可用区（含中国大陆）」（API 值 `global`）、「全球可用区（不含中国大陆）」（`overseas`）、「中国大陆可用区」（`mainland`），弹窗里简写为「全球含大陆」「全球不含大陆」「中国大陆」。
@@ -250,6 +250,21 @@ COS 请求签名（临时密钥）：
 - [域名概览（国际站）](https://pages.edgeone.ai/document/domain-overview)、[域名与加速区域（中国站）](https://cloud.tencent.com/document/product/1552/127403)
 - [错误码（中国站，401 鉴权信息失效）](https://cloud.tencent.com/document/product/1552/127391)、[Error codes（国际站）](https://pages.edgeone.ai/document/error-codes)、[改名公告](https://pages.edgeone.ai/resources/announcement-makers-rename)
 
+### 保存时检查权限
+
+点「验证并保存」时先只读检查 Token 的权限，代码在 `src/modules/deploy/main/permissions.ts`。只调 GET 和平台的只读接口，不创建、修改或删除任何东西；某个检查请求失败（网络错误、平台 5xx）就跳过这一项，不当成缺权限。Token 照样保存，弹窗留着列出缺的项、标出哪些是发布必需的，点「完成」关闭；什么都不缺时照旧直接关闭。缺了必需权限时平台的校验接口也会拒绝，这时只要权限检查已经确认 Token 本身有效就照样保存；Token 本身无效（检查不出缺项）时和以前一样不保存。权限名集中在 `permissions.ts` 的 `permissionNames`，和 `guides.ts` 用同一套名字，平台改名两处一起改。
+
+| 平台       | 检查方式                                                                                                                                                                                                         | 能查出的缺项                                                                                                            |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Cloudflare | `GET /user/tokens/verify` 与 `GET /accounts/{id}/tokens/verify` 任一为 active 后，查 `GET workers/subdomain`、`GET /zones?account.id=…`，再查第一个区域的 `GET workers/routes`，401/403 记为缺                   | Workers 脚本 · 编辑（必需）、区域 · 读取、Workers 路由 · 编辑（绑定域名时）                                             |
+| Netlify    | `GET /user` 取用户 ID，`GET /accounts` 的 `owner_ids`；每个团队都不含本人时记为缺                                                                                                                                | 团队 Owner 角色（删除时）                                                                                               |
+| Vercel     | `GET /v2/user` 返回 403 且不是 `invalidToken` 记为只限项目的 Token；`GET /v5/user/tokens/current` 的 Scope 加上填的 Team ID 或默认团队，查 `GET /v2/teams/{id}` 的 `membership` 和 `defaultDeploymentProtection` | Scope 或团队访问、Viewer 等只读角色、Create Project、Full Production Deployment（必需）；默认保护全部部署（公开访问时） |
+| EdgeOne    | `TokenPing` 通过后调 `DescribePagesProjects`，错误码以 `AuthFailure`、`UnauthorizedOperation`、`OperationDenied` 开头记为缺                                                                                      | 子账号授权（必需）                                                                                                      |
+
+- 只读接口分不出「编辑」和「读取」：Cloudflare 的 Workers 脚本和 Workers 路由只选了「读取」也能通过检查，要到发布或绑定域名时才报错。能确认的办法是对不存在的名字发一次 DELETE，这会动用户账号的写权限，目前不做。
+- 查不到的：EdgeOne 子账号策略里有没有 `teo:CreatePagesResources` 等写操作；Netlify 团队是否默认把新项目设为私有（接口没有这个字段）；Netlify 新建站点落在哪个团队，所以只在本人不是任何团队 Owner 时提示。
+- Cloudflare 的 OpenAPI 把 `PUT /accounts/{id}/workers/domains`（Workers 自定义域名）列为接受 Workers 脚本编辑，没有列 Workers 路由；这里按绑定方案先要求区域读取和 Workers 路由编辑，绑定实现定下后再核对。
+
 ## 获取凭据
 
 设置 › 网站发布 的凭据弹窗里有「前往 … 创建 Token」按钮，用系统默认浏览器打开平台自己的 Token 页面。地址写死在主进程代码里；界面只传平台，由主进程用 `shell.openExternal` 打开。
@@ -258,9 +273,9 @@ COS 请求签名（临时密钥）：
 | -------------- | --------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Cloudflare     | `https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=…&accountId=*&zoneId=all&name=Delion%20Bot` | 用户 Token 模板链接，预选 `workers_scripts` 编辑和 `account_settings` 读取。用户 Token 模板里对不上的权限键会被静默丢弃，只用文档列出的键，类型写 `edit` 不写 `write`。 |
 | Netlify        | `https://app.netlify.com/user/applications#personal-access-tokens`                                              | Personal access tokens，点 New access token。                                                                                                                           |
-| Vercel         | `https://vercel.com/account/tokens`                                                                             | Scope 选团队的 Token 不需要 `teamId`；Full Account Token 发布到默认团队以外的团队时才需要，Team ID 在团队 Settings › General。只限单个项目的 Token 用不了。             |
+| Vercel         | `https://vercel.com/account/settings/tokens`                                                                    | Scope 选团队的 Token 不需要 `teamId`；Full Account Token 发布到默认团队以外的团队时才需要，Team ID 在团队 Settings › General。只限单个项目的 Token 用不了。             |
 | EdgeOne 国际站 | `https://console.tencentcloud.com/edgeone/makers`                                                               | 国际站文档没有给 API Token 标签页的直达地址，打开 Makers 控制台后切到「API Token」。                                                                                    |
-| EdgeOne 中国站 | `https://console.cloud.tencent.com/edgeone/pages?tab=api`                                                       | 中国站文档给出的 API Token 标签页地址。                                                                                                                                 |
+| EdgeOne 中国站 | `https://console.cloud.tencent.com/edgeone/makers?tab=settings`                                                 | Makers 的「设置」›「API Token」。文档给的 `pages?tab=api` 打开后列表为空，看不到已有 Token。                                                                            |
 
 Cloudflare 的 API Token 粘贴进来（或输入框失焦）后，主进程用这个 Token 只读调用 `GET /client/v4/accounts?per_page=50`，只取每个账号的 `id` 和 `name` 返回界面：只有一个账号就自动填好 Account ID；有多个就按名字选；调用失败或读不到账号时提示原因，仍可手动填写。只读第一页 50 个账号，更多的账号手动填。保存时照旧先用 `GET /workers/subdomain` 验证，验证失败不保存。
 来源：

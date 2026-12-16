@@ -21,7 +21,7 @@ beforeEach(() => {
 
 describe('saveCredential', () => {
   it('verifies before saving, drops empty optional fields and sets the first platform as default', async () => {
-    const status = await saveCredential(
+    const { status } = await saveCredential(
       { provider: 'vercel', token: 'fake-vercel-token', teamId: '' },
       accept,
     );
@@ -48,6 +48,26 @@ describe('saveCredential', () => {
     ).rejects.toThrow('Invalid token');
     expect(hostPorts().secrets.read(CREDENTIALS_NAMESPACE)).toBeNull();
     expect(credentialStatus().configured.netlify).toBe(false);
+  });
+
+  it('saves a token that lacks a required permission and returns what is missing', async () => {
+    const gap = { name: 'permission', need: 'need', why: 'why', required: true };
+    const reject = vi.fn(async () => {
+      throw new Error('Forbidden');
+    });
+    const saved = await saveCredential(
+      { provider: 'netlify', token: 'fake-netlify' },
+      reject,
+      async () => [gap],
+    );
+    expect(saved).toMatchObject({ gaps: [gap] });
+    expect(saved.status.configured.netlify).toBe(true);
+    await expect(
+      saveCredential({ provider: 'vercel', token: 'fake-vercel' }, reject, async () => [
+        { ...gap, required: false },
+      ]),
+    ).rejects.toThrow('Forbidden');
+    expect(credentialStatus().configured.vercel).toBe(false);
   });
 
   it('rejects incomplete input before calling the platform', async () => {

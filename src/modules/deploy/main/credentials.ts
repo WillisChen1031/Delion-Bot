@@ -9,6 +9,8 @@ import {
   siteProviders,
   type CredentialInput,
   type CredentialStatus,
+  type PermissionGap,
+  type SavedCredential,
   type SiteProvider,
 } from '../contract';
 
@@ -61,16 +63,23 @@ const changed = () => emit(deployContract, 'credentials', undefined);
 export async function saveCredential(
   input: CredentialInput,
   verify: (provider: SiteProvider, credential: Credential) => Promise<void>,
-): Promise<CredentialStatus> {
+  checkPermissions: (
+    provider: SiteProvider,
+    credential: Credential,
+  ) => Promise<PermissionGap[]> = async () => [],
+): Promise<SavedCredential> {
   const { provider, ...credential } = credentialInput.parse(input);
   const clean = Object.fromEntries(
     Object.entries(credential).filter(([, value]) => value !== '' && value !== undefined),
   ) as Credential;
-  await verify(provider, clean);
+  const gaps = await checkPermissions(provider, clean);
+  await verify(provider, clean).catch((error: unknown) => {
+    if (!gaps.some((gap) => gap.required)) throw error;
+  });
   write({ ...read(), [provider]: clean });
   if (!defaultProvider()) hostPorts().secrets.write(DEFAULT_NAMESPACE, provider);
   changed();
-  return credentialStatus();
+  return { gaps, status: credentialStatus() };
 }
 
 export function removeCredential(provider: SiteProvider): CredentialStatus {
