@@ -117,6 +117,15 @@ async function dispatch(request, url) {
       email: 'fake-user@example.com',
       site_count: sites.size,
     });
+  if (method === 'GET' && path === '/accounts')
+    return json(200, [
+      {
+        id: 'fake-team-id',
+        name: 'Fake team',
+        slug: 'fake-team',
+        owner_ids: [bearer(request).includes('not-owner') ? 'someone-else' : 'fake-user'],
+      },
+    ]);
   if (path === '/sites') {
     if (method === 'GET') {
       const name = url.searchParams.get('name') ?? '';

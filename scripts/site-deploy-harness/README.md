@@ -56,25 +56,25 @@ CDP_PORT=9333 node scripts/site-deploy-harness/run-fake.ts
 
 结果写到 `/tmp/delion-site-harness/results/results.md`、`results.json` 和 `shots/`。可以用 `HARNESS_ONLY=A,H` 只跑部分分组；同时设 `HARNESS_MERGE=1` 时，这次的结果按编号并进已有的结果表，截图接着编号。后面的分组依赖前面分组保存的凭据和发布的网站，单独跑时先跑 A。
 
-| 分组 | 内容                                                                                                                       |
-| ---- | -------------------------------------------------------------------------------------------------------------------------- |
-| A    | 设置 › 网站发布：五个平台（EdgeOne 分国际站和中国站）、错误 Token 不保存、只调用只读接口、第一个保存的平台成为默认         |
-| H    | deploy-site 技能和 site_deploy 工具说明                                                                                    |
-| B    | 权限：计划模式、请求批准、自动批准、完全访问、敏感内容扫描；自动批准下删除网站先确认，完全访问下直接删除                   |
-| C    | 目录校验顺序、忽略规则、POSIX 路径、Netlify 不支持的文件名                                                                 |
-| L    | 文件数与体积上限                                                                                                           |
-| E    | 每个平台的首次发布、存下的地址和谁能打开、原地更新、同名冲突（平台上已有、本机已登记）、无效 Token、超额、服务端错误、超时 |
-| P    | 确认卡片上的公开范围：Netlify 私有项目、更新时写上次确认到的情况、EdgeOne 中国站预览链接、Vercel 正式地址                  |
-| D    | 默认平台                                                                                                                   |
-| G    | 网站页面：列表、谁能打开、复制链接和预览链接、更新、删除                                                                   |
-| M    | 移除凭据后的默认平台、更新与删除对话框里的提示                                                                             |
-| R    | 资料库的网站筛选                                                                                                           |
-| V    | 代码审查只读                                                                                                               |
-| I    | 在资料目录和日志里查找假 Token 是否泄漏                                                                                    |
+| 分组 | 内容                                                                                                                                                        |
+| ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A    | 设置 › 网站发布：五个平台（EdgeOne 分国际站和中国站）、错误 Token 不保存、只调用只读接口、第一个保存的平台成为默认、权限不全的 Token 照样保存并列出缺的权限 |
+| H    | deploy-site 技能和 site_deploy 工具说明                                                                                                                     |
+| B    | 权限：计划模式、请求批准、自动批准、完全访问、敏感内容扫描；自动批准下删除网站先确认，完全访问下直接删除                                                    |
+| C    | 目录校验顺序、忽略规则、POSIX 路径、Netlify 不支持的文件名                                                                                                  |
+| L    | 文件数与体积上限                                                                                                                                            |
+| E    | 每个平台的首次发布、存下的地址和谁能打开、原地更新、同名冲突（平台上已有、本机已登记）、无效 Token、超额、服务端错误、超时                                  |
+| P    | 确认卡片上的公开范围：Netlify 私有项目、更新时写上次确认到的情况、EdgeOne 中国站预览链接、Vercel 正式地址                                                   |
+| D    | 默认平台                                                                                                                                                    |
+| G    | 网站页面：列表、谁能打开、复制链接和预览链接、更新、删除                                                                                                    |
+| M    | 移除凭据后的默认平台、更新与删除对话框里的提示                                                                                                              |
+| R    | 资料库的网站筛选                                                                                                                                            |
+| V    | 代码审查只读                                                                                                                                                |
+| I    | 在资料目录和日志里查找假 Token 是否泄漏                                                                                                                     |
 
 假平台日志：`/tmp/delion-site-harness/platform.log`（每个请求一行，只记是否带了 Authorization，不记内容），平台状态：`platform-state.json`，假模型日志：`mock-model.log`，模型收到的完整请求：`model-requests.jsonl`。
 
-假凭据：Cloudflare `cf-harness-token-7Q2W`（Account ID `harness-account-9K`），Netlify `nf-harness-token-4R8T`，Vercel `vc-harness-token-6Y1U`，EdgeOne `eo-harness-token-3P5S`。以 `bad-token` 结尾的 Token 会被假接口拒绝。
+假凭据：Cloudflare `cf-harness-token-7Q2W`（Account ID `harness-account-9K`），Netlify `nf-harness-token-4R8T`，Vercel `vc-harness-token-6Y1U`，EdgeOne `eo-harness-token-3P5S`。以 `bad-token` 结尾的 Token 会被假接口拒绝。权限不全的假 Token：Cloudflare `cf-harness-no-workers-5H`（没有 Workers 和区域权限），Vercel `vc-harness-developer-2M`（团队里是 Developer），Netlify `nf-harness-not-owner-6J`（不是团队 Owner）。
 
 假接口按项目名改变行为：Netlify 的 `private-*` 对访客返回 401，Vercel 的 `locked-*` 用 All Deployments 保护；`already-there` 已被占用，`err-quota` 超额，`err-server` 服务端 500，`err-timeout` 不响应，`err-badtoken` 部署时 Token 失效（名字后面可以加后缀，例如 `err-quota-vercel`）。
 

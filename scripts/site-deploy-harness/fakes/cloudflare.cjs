@@ -117,7 +117,27 @@ async function uploadAssets(request, url) {
   return ok({ jwt: session.completion }, 201);
 }
 const harnessAccounts = [{ id: 'harness-account-9K', name: 'Harness test account' }];
+const lacksWorkers = (token) => String(token).includes('no-workers');
+const activeToken = (request) =>
+  isBadToken(bearer(request))
+    ? fail(401, 1e3, 'Invalid API Token')
+    : ok({ id: 'fake-token-id', status: 'active' });
 async function dispatch(request, url) {
+  if (request.method === 'GET' && url.pathname === '/client/v4/user/tokens/verify')
+    return activeToken(request);
+  if (request.method === 'GET' && url.pathname === '/client/v4/zones') {
+    const token = bearer(request);
+    if (isBadToken(token) || lacksWorkers(token)) return authError();
+    return ok([{ id: 'fake-zone-example-com', name: 'example.com', status: 'active' }]);
+  }
+  if (
+    request.method === 'GET' &&
+    /^\/client\/v4\/zones\/[^/]+\/workers\/routes$/.test(url.pathname)
+  ) {
+    const token = bearer(request);
+    if (isBadToken(token) || lacksWorkers(token)) return authError();
+    return ok([]);
+  }
   if (request.method === 'GET' && url.pathname === '/client/v4/accounts') {
     if (isBadToken(bearer(request))) return authError();
     return json(200, {
@@ -138,7 +158,8 @@ async function dispatch(request, url) {
   const path = route[2];
   const method = request.method;
   if (method === 'POST' && path === '/workers/assets/upload') return uploadAssets(request, url);
-  if (isBadToken(bearer(request))) return authError();
+  if (method === 'GET' && path === '/tokens/verify') return activeToken(request);
+  if (isBadToken(bearer(request)) || lacksWorkers(bearer(request))) return authError();
   if (method === 'GET' && path === '/workers/subdomain') return ok({ subdomain: subdomainName });
   if (method === 'GET' && path === '/workers/scripts')
     return ok([...scripts.values()].map(scriptView));

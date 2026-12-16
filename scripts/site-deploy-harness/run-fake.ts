@@ -246,6 +246,48 @@ async function closeDialog() {
   await sleep(400);
 }
 
+async function credentialDialogText(provider: (typeof providers)[number]) {
+  return app.evaluate<string>(`
+    const label = ${JSON.stringify(`${names[provider]} API Token`)};
+    const dialog = [...document.querySelectorAll('[role=dialog],[role=alertdialog]')].reverse().find((el) => el.querySelector('[aria-label="' + label + '"]'));
+    return dialog ? dialog.innerText : '';`);
+}
+
+const limitedTokens = {
+  cloudflare: { token: 'cf-harness-no-workers-5H', missing: 'Workers 脚本 · 编辑' },
+  vercel: { token: 'vc-harness-developer-2M', missing: 'Create Project' },
+  netlify: { token: 'nf-harness-not-owner-6J', missing: '团队 Owner 角色' },
+} as const;
+
+async function permissionGapCases() {
+  for (const provider of ['cloudflare', 'vercel', 'netlify'] as const) {
+    const { token, missing } = limitedTokens[provider];
+    const before = platformLines().length;
+    const outcome = await saveCredential(provider, token);
+    const text = await credentialDialogText(provider);
+    const calls = platformLines().slice(before);
+    const evidence = await shot(`settings-${provider}-missing-permission`);
+    await clickButtonIn('[role=dialog]', '完成');
+    await sleep(400);
+    const closed = !(await credentialDialogText(provider));
+    const status = await app.invoke<{ configured: Record<string, boolean> }>('deploy:credentials');
+    check(
+      `A7-${provider}`,
+      '9',
+      `${names[provider]} Token 缺权限时照样保存，对话框按平台的名字列出缺的权限，点完成关闭，只调用只读接口`,
+      outcome === 'error' &&
+        text.includes('已保存') &&
+        text.includes(missing) &&
+        closed &&
+        status.configured[provider] === true &&
+        writes(calls).length === 0,
+      `${outcome}; 关闭 ${closed}; 平台请求 ${callList(calls)}; ${brief(text.slice(-400), 300)}`,
+      [evidence],
+    );
+    await saveAgain(provider);
+  }
+}
+
 async function setMode(mode: string) {
   await app.click('Agent 权限');
   await sleep(500);
@@ -519,6 +561,7 @@ async function credentialCases() {
     `默认平台 ${status.defaultProvider}`,
     [],
   );
+  await permissionGapCases();
 }
 
 async function setDefault(provider: string | null) {

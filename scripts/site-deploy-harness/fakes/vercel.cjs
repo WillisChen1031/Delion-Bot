@@ -132,7 +132,26 @@ async function dispatch(request, url) {
         email: 'fake-user@example.com',
         name: 'Fake User',
         username: 'fake-user',
-        defaultTeamId: null,
+        defaultTeamId: `team_${scope}`,
+      },
+    });
+  if (method === 'GET' && path === '/v5/user/tokens/current')
+    return json(200, {
+      token: {
+        id: 'fake-token-id',
+        name: 'harness',
+        type: 'oauth2-token',
+        scopes: [{ type: 'user', origin: 'manual' }],
+      },
+    });
+  if (method === 'GET' && path === `/v2/teams/team_${scope}`)
+    return json(200, {
+      id: `team_${scope}`,
+      slug: scope,
+      name: 'Fake team',
+      membership: {
+        role: bearer(request).includes('developer') ? 'DEVELOPER' : 'OWNER',
+        teamPermissions: [],
       },
     });
   if (method === 'POST' && path === '/v2/files') {
