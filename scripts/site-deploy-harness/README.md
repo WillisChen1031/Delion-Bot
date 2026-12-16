@@ -54,7 +54,7 @@ Linux 无界面环境里在前面加 `xvfb-run -a -s "-screen 0 1440x900x24"`，
 CDP_PORT=9333 node scripts/site-deploy-harness/run-fake.ts
 ```
 
-结果写到 `/tmp/delion-site-harness/results/results.md`、`results.json` 和 `shots/`。可以用 `HARNESS_ONLY=A,H` 只跑部分分组：
+结果写到 `/tmp/delion-site-harness/results/results.md`、`results.json` 和 `shots/`。可以用 `HARNESS_ONLY=A,H` 只跑部分分组；同时设 `HARNESS_MERGE=1` 时，这次的结果按编号并进已有的结果表，截图接着编号。后面的分组依赖前面分组保存的凭据和发布的网站，单独跑时先跑 A。
 
 | 分组 | 内容                                                                                   |
 | ---- | -------------------------------------------------------------------------------------- |

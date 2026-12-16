@@ -6,6 +6,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
@@ -79,10 +80,12 @@ const names: Record<(typeof providers)[number], string> = {
   edgeone: 'EdgeOne',
 };
 
+const merge = process.env.HARNESS_MERGE === '1' && existsSync(join(out, 'results.json'));
+const earlier: Result[] = merge ? JSON.parse(readFileSync(join(out, 'results.json'), 'utf8')) : [];
 const results: Result[] = [];
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 let app: Driver;
-let shotCount = 0;
+let shotCount = merge ? readdirSync(shots).length : 0;
 const netlifyDeploys: number[] = [];
 
 function record(result: Result) {
@@ -384,9 +387,12 @@ function treeHash(root: string) {
   const walk = (path: string) => {
     for (const name of readdirSync(path).sort()) {
       const full = join(path, name);
-      const info = statSync(full, { throwIfNoEntry: false });
-      hash.update(`${relative(root, full)}:${info?.mtimeMs ?? 'link'}:${info?.size ?? 0}\n`);
-      if (info?.isDirectory() && !name.startsWith('outside')) walk(full);
+      const info = lstatSync(full, { throwIfNoEntry: false });
+      const detail = info?.isSymbolicLink()
+        ? `link:${readlinkSync(full)}`
+        : `${info?.mtimeMs ?? 'missing'}:${info?.size ?? 0}`;
+      hash.update(`${relative(root, full)}:${detail}\n`);
+      if (info?.isDirectory()) walk(full);
     }
   };
   walk(root);
@@ -394,15 +400,20 @@ function treeHash(root: string) {
 }
 
 function writeReport() {
-  writeFileSync(join(out, 'results.json'), `${JSON.stringify(results, null, 2)}\n`);
+  const fresh = new Map(results.map((result) => [result.id, result]));
+  const all = [
+    ...earlier.map((result) => fresh.get(result.id) ?? result),
+    ...results.filter((result) => !earlier.some((old) => old.id === result.id)),
+  ];
+  writeFileSync(join(out, 'results.json'), `${JSON.stringify(all, null, 2)}\n`);
   const lines = [
     '# 网站发布端到端测试（模拟平台）',
     '',
-    `通过 ${results.filter((result) => result.pass).length} / ${results.length}`,
+    `通过 ${all.filter((result) => result.pass).length} / ${all.length}`,
     '',
     '| 编号 | 子任务 | 要求 | 结果 | 说明 | 证据 |',
     '| --- | --- | --- | --- | --- | --- |',
-    ...results.map(
+    ...all.map(
       (result) =>
         `| ${result.id} | ${result.subtask} | ${result.requirement} | ${result.pass ? '通过' : '未通过'} | ${result.detail.replaceAll('|', '\\|').replaceAll('\n', ' ')} | ${result.evidence.join('<br>')} |`,
     ),
