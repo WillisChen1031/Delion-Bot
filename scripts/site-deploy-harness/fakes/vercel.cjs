@@ -12,11 +12,135 @@ const {
   wrap,
   omit,
 } = require('./common.cjs');
+const dns = require('./dns.cjs');
 const hosts = ['api.vercel.com'];
 const scope = 'fake-team';
 let projects;
 let deployments;
 let files;
+const accountDomains = [
+  { name: 'vc.harness.test', serviceType: 'zeit.world' },
+  { name: 'outside.harness.test', serviceType: 'external' },
+];
+const under = (host, apex) => host === apex || host.endsWith(`.${apex}`);
+const apexOf = (host) => host.split('.').slice(-3).join('.');
+const hostedHere = (host) =>
+  accountDomains.some((entry) => entry.serviceType === 'zeit.world' && under(host, entry.name));
+function projectDomains(project) {
+  const own = { name: `${project.name}.vercel.app`, apexName: 'vercel.app', verified: true };
+  const seeded = project.name.endsWith('-test')
+    ? [{ name: `${project.name}.example.com`, apexName: 'example.com', verified: true }]
+    : [];
+  return [own, ...seeded, ...(project.domains ?? [])].map((domain) => ({
+    projectId: project.id,
+    redirect: null,
+    gitBranch: null,
+    customEnvironmentId: null,
+    createdAt: project.createdAt,
+    ...domain,
+  }));
+}
+function addDomain(project, name) {
+  const claimed = under(name, 'claimed.harness.test');
+  const domain = {
+    name,
+    apexName: apexOf(name),
+    verified: !claimed,
+    ...(claimed && {
+      verification: [
+        {
+          type: 'TXT',
+          domain: `_vercel.${apexOf(name)}`,
+          value: `vc-domain-verify=${name},${hex(10)}`,
+          reason: 'pending_domain_verification',
+        },
+      ],
+    }),
+  };
+  project.domains = [...(project.domains ?? []), domain];
+  dns.point(name, 'vercel', { automatic: hostedHere(name) });
+  return domain;
+}
+async function domainRoutes(request, url, method, path) {
+  if (method === 'GET' && path === '/v5/domains')
+    return json(200, {
+      domains: accountDomains.map((entry) => ({
+        ...entry,
+        verified: true,
+        id: `dom_${entry.name}`,
+      })),
+      pagination: { count: accountDomains.length, next: null, prev: null },
+    });
+  let match = /^\/v5\/domains\/([^/]+)$/.exec(path);
+  if (match && method === 'GET') {
+    const entry = accountDomains.find((item) => item.name === decodeURIComponent(match[1]));
+    return entry
+      ? json(200, { domain: { ...entry, verified: true } })
+      : error(404, 'not_found', 'Domain not found');
+  }
+  match = /^\/v6\/domains\/([^/]+)\/config$/.exec(path);
+  if (match && method === 'GET') {
+    const name = decodeURIComponent(match[1]);
+    return json(200, {
+      configuredBy: dns.live(name) ? 'CNAME' : null,
+      misconfigured: !dns.live(name),
+      recommendedIPv4: [{ rank: 1, value: ['76.76.21.21'] }],
+      recommendedCNAME: [
+        { rank: 2, value: 'cname.vercel-dns.com.' },
+        { rank: 1, value: 'fake1d4fc829fe7.vercel-dns-017.com.' },
+      ],
+    });
+  }
+  match = /^\/v(9|10)\/projects\/([^/]+)\/domains(?:\/([^/]+)(\/verify)?)?$/.exec(path);
+  if (!match) return null;
+  const project = findProject(decodeURIComponent(match[2]));
+  if (!project) return error(404, 'not_found', 'Project not found.');
+  const name = match[3] ? decodeURIComponent(match[3]) : null;
+  const domains = projectDomains(project);
+  if (match[1] === '10' && !name && method === 'POST') {
+    const body = await readJson(request);
+    if (typeof body?.name !== 'string' || !body.name)
+      return error(400, 'bad_request', 'Invalid request: `name` is required.');
+    if (domains.some((domain) => domain.name === body.name))
+      return error(
+        409,
+        'domain_already_in_use',
+        `The domain "${body.name}" is already in use by this project.`,
+      );
+    if (
+      [...projects.values()].some((other) =>
+        projectDomains(other).some((domain) => domain.name === body.name),
+      )
+    )
+      return error(
+        409,
+        'domain_already_in_use',
+        `The domain "${body.name}" is already in use by another project.`,
+      );
+    addDomain(project, body.name);
+    return json(
+      200,
+      projectDomains(project).find((domain) => domain.name === body.name),
+    );
+  }
+  if (match[1] !== '9') return null;
+  if (!name && method === 'GET')
+    return json(200, { domains, pagination: { count: domains.length, next: null, prev: null } });
+  const found = domains.find((domain) => domain.name === name);
+  if (!found) return error(404, 'not_found', `The domain ${name} was not found on this project.`);
+  if (!match[4] && method === 'GET') return json(200, found);
+  if (match[4] && method === 'POST') {
+    if (!dns.live(found.name))
+      return error(400, 'missing_txt_record', `Domain ${found.name} is missing the TXT record.`);
+    const stored = project.domains.find((domain) => domain.name === found.name);
+    if (stored) {
+      stored.verified = true;
+      delete stored.verification;
+    }
+    return json(200, { ...found, verified: true, verification: undefined });
+  }
+  return null;
+}
 function makeProject(name) {
   const now = Date.now();
   return {
@@ -214,6 +338,8 @@ async function dispatch(request, url) {
     deployments.set(id, deployment);
     return json(200, deploymentView(deployment));
   }
+  const domainAnswer = await domainRoutes(request, url, method, path);
+  if (domainAnswer) return domainAnswer;
   let match = /^\/v13\/deployments\/([^/]+)$/.exec(path);
   if (match && method === 'GET') {
     const ref = decodeURIComponent(match[1]);
@@ -252,6 +378,7 @@ async function dispatch(request, url) {
     if (!project) return error(404, 'not_found', 'Project not found.');
     if (method === 'GET') return json(200, projectView(project));
     if (method === 'DELETE') {
+      for (const domain of project.domains ?? []) dns.drop(domain.name);
       projects.delete(project.id);
       for (const [id, deployment] of deployments)
         if (deployment.projectId === project.id) deployments.delete(id);
@@ -267,6 +394,7 @@ function inspect() {
     deployments: project.deployments ?? 0,
     files: project.files ?? [],
     alias: project.alias.map((entry) => entry.domain),
+    domains: (project.domains ?? []).map((domain) => domain.name),
   }));
 }
 module.exports = { hosts, handle: wrap('vercel', dispatch), reset, inspect };

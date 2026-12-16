@@ -25,7 +25,7 @@ pnpm build
 - `stage.ts`：在聊天的工作目录里放测试网站。
 - `cdp.ts`：通过远程调试端口操作应用界面的小工具，`run-fake.ts` 用它；也能在命令行单独用。
 - `run-fake.ts`：假平台模式的自动测试，逐条记录通过与否和证据。
-- `fakes/`：四个平台的本地假接口，单测在 `test/modules/deploy/main/harness-fakes.test.ts`。`fakes/sites.cjs` 扮演发布出去的网站本身，应用发布后不带登录打开网址确认谁能打开时由它应答：Netlify 名字以 `private-` 开头的项目返回 401（项目私有），Vercel 带 `-fake-team` 的部署地址跳转到 Vercel 登录，EdgeOne 中国站默认域名（假接口里是 `.edgeone.cool`）没有预览签名时返回 401，其余都能打开。EdgeOne 国际站默认域名（`.edgeone.app`）在这里能直接打开，用来测「先按文档记为只能用预览链接，实际打开成功再改为任何人能打开」这一支；真实国际站以发布后的检查结果为准。
+- `fakes/`：四个平台的本地假接口，单测在 `test/modules/deploy/main/harness-fakes.test.ts`。`fakes/sites.cjs` 扮演发布出去的网站本身，应用发布后不带登录打开网址确认谁能打开时由它应答：Netlify 名字以 `private-` 开头的项目返回 401（项目私有），Vercel 带 `-fake-team` 的部署地址跳转到 Vercel 登录，EdgeOne 中国站默认域名（假接口里是 `.edgeone.cool`）没有预览签名时返回 401，其余都能打开。EdgeOne 国际站默认域名（`.edgeone.app`）在这里能直接打开，用来测「先按文档记为只能用预览链接，实际打开成功再改为任何人能打开」这一支；真实国际站以发布后的检查结果为准。`fakes/dns.cjs` 模拟以 `.harness.test` 结尾的自定义域名能否打开，域名部分的单测在 `test/modules/deploy/main/domains/harness.test.ts`。
 
 ## 假平台模式
 
@@ -66,6 +66,7 @@ CDP_PORT=9333 node scripts/site-deploy-harness/run-fake.ts
 | E    | 每个平台的首次发布、存下的地址和谁能打开、原地更新、同名冲突（平台上已有、本机已登记）、无效 Token、超额、服务端错误、超时                                  |
 | P    | 确认卡片上的公开范围：Netlify 私有项目、更新时写上次确认到的情况、EdgeOne 中国站预览链接、Vercel 正式地址                                                   |
 | D    | 默认平台                                                                                                                                                    |
+| N    | 自定义域名：先查账号里的域名、确认卡片、拒绝不触达平台、各平台绑定后的解析记录、加好记录后再查变为已生效、网站页对话框                                      |
 | G    | 网站页面：列表、谁能打开、复制链接和预览链接、更新、删除                                                                                                    |
 | M    | 移除凭据后的默认平台、更新与删除对话框里的提示                                                                                                              |
 | R    | 资料库的网站筛选                                                                                                                                            |
@@ -75,6 +76,8 @@ CDP_PORT=9333 node scripts/site-deploy-harness/run-fake.ts
 假平台日志：`/tmp/delion-site-harness/platform.log`（每个请求一行，只记是否带了 Authorization，不记内容），平台状态：`platform-state.json`，假模型日志：`mock-model.log`，模型收到的完整请求：`model-requests.jsonl`。
 
 假凭据：Cloudflare `cf-harness-token-7Q2W`（Account ID `harness-account-9K`），Netlify `nf-harness-token-4R8T`，Vercel `vc-harness-token-6Y1U`，EdgeOne `eo-harness-token-3P5S`。以 `bad-token` 结尾的 Token 会被假接口拒绝。权限不全的假 Token：Cloudflare `cf-harness-no-workers-5H`（没有 Workers 和区域权限），Vercel `vc-harness-developer-2M`（团队里是 Developer），Netlify `nf-harness-not-owner-6J`（不是团队 Owner）。
+
+假域名：Cloudflare 账号里有已生效的 `cf.harness.test` 和未生效的 `waiting.harness.test`；Netlify DNS 里有 `nf.harness.test`；Vercel 账号里有 DNS 在 Vercel 的 `vc.harness.test` 和 DNS 在别处的 `outside.harness.test`，`claimed.harness.test` 下的域名要先加 TXT 验证；EdgeOne 中国站加速区域含中国大陆时只接受 `beian.harness.test` 下的域名（模拟已备案）。DNS 在平台上的域名绑定后马上能打开；要手动加记录的域名在绑定后 `HARNESS_DNS_DELAY_MS`（默认 8000）毫秒内打不开，之后才能打开，模拟用户加好记录、解析生效。
 
 假接口按项目名改变行为：Netlify 的 `private-*` 对访客返回 401，Vercel 的 `locked-*` 用 All Deployments 保护；`already-there` 已被占用，`err-quota` 超额，`err-server` 服务端 500，`err-timeout` 不响应，`err-badtoken` 部署时 Token 失效（名字后面可以加后缀，例如 `err-quota-vercel`）。
 
@@ -135,6 +138,9 @@ HARNESS_MODE=live DELION_TEST_HOME=/tmp/delion-site-deploy.jQaC/profile CDP_PORT
 | `#NEW <平台\|default> <名字> [目录] [spa]` | 调用 site_deploy 新建网站，目录默认 `live-site`；`default` 表示不指定平台      |
 | `#UPDATE <平台\|any> <名字> [目录]`        | 调用 site_list 找到网站，再按 siteId 调用 site_deploy，目录默认 `live-site-v2` |
 | `#DELETE <平台\|any> <名字>`               | 只在 `MOCK_FAKE_CASES=1` 时调用 site_delete，否则拒绝                          |
+| `#DOMAINS <平台\|any> <名字>`              | 调用 site_domain_options，查账号里的域名和怎么绑                               |
+| `#BIND <平台\|any> <名字> <域名>`          | 调用 site_domain_bind                                                          |
+| `#DOMAINSTATUS <平台\|any> <名字>`         | 调用 site_domain_status，再查一次已绑定域名                                    |
 
 ## 用 cdp.ts 单独操作界面
 

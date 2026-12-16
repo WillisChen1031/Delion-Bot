@@ -15,6 +15,7 @@ const {
   wrap,
   omit,
 } = require('./common.cjs');
+const dns = require('./dns.cjs');
 const hosts = ['api.netlify.com'];
 const API = '/api/v1';
 let sites;
@@ -56,6 +57,42 @@ function reset() {
   sites.set(seed.id, seed);
 }
 reset();
+const zones = [
+  { id: 'fake-dns-zone-nf', name: 'nf.harness.test', dns_servers: ['dns1.p01.nsone.net'] },
+];
+const covered = (host) =>
+  zones.some((zone) => host === zone.name || host.endsWith(`.${zone.name}`));
+const hostnames = (site) => [site.custom_domain, ...(site.domain_aliases ?? [])].filter(Boolean);
+function claim(site) {
+  for (const host of hostnames(site))
+    if (dns.ours(host)) dns.point(host, 'netlify', { automatic: covered(host) });
+}
+async function patchSite(site, request) {
+  const body = await readJson(request);
+  if (!body) return error(400, 'Body is not valid JSON');
+  const wanted = [
+    ...(typeof body.custom_domain === 'string' ? [body.custom_domain] : []),
+    ...(Array.isArray(body.domain_aliases) ? body.domain_aliases : []),
+  ];
+  const clash = wanted.find((host) =>
+    [...sites.values()].some((other) => other.id !== site.id && hostnames(other).includes(host)),
+  );
+  if (clash)
+    return json(422, {
+      code: 422,
+      message: `Validation failed: custom_domain ${clash} has already been taken`,
+      errors: { custom_domain: ['has already been taken'] },
+    });
+  if (typeof body.custom_domain === 'string') {
+    site.custom_domain = body.custom_domain;
+    site.url = `http://${body.custom_domain}`;
+    site.ssl_url = `https://${body.custom_domain}`;
+  }
+  if (Array.isArray(body.domain_aliases)) site.domain_aliases = body.domain_aliases;
+  site.updated_at = iso();
+  claim(site);
+  return json(200, siteView(site));
+}
 const error = (status, message, headers) => json(status, { code: status, message }, headers);
 const notFound = () => error(404, 'Not Found');
 function findSite(ref) {
@@ -126,6 +163,7 @@ async function dispatch(request, url) {
         owner_ids: [bearer(request).includes('not-owner') ? 'someone-else' : 'fake-user'],
       },
     ]);
+  if (method === 'GET' && path === '/dns_zones') return json(200, zones);
   if (path === '/sites') {
     if (method === 'GET') {
       const name = url.searchParams.get('name') ?? '';
@@ -166,12 +204,25 @@ async function dispatch(request, url) {
     const site = findSite(match[1]);
     if (!site) return notFound();
     if (method === 'GET') return json(200, siteView(site));
+    if (method === 'PATCH') return patchSite(site, request);
     if (method === 'DELETE') {
+      for (const host of hostnames(site)) dns.drop(host);
       sites.delete(site.id);
       stored.delete(site.id);
       for (const [id, deploy] of deploys) if (deploy.siteId === site.id) deploys.delete(id);
       return json(204);
     }
+  }
+  match = /^\/sites\/([^/]+)\/dns$/.exec(path);
+  if (match && method === 'PUT') {
+    const site = findSite(match[1]);
+    if (!site) return notFound();
+    const mine = zones.filter((zone) =>
+      hostnames(site).some((host) => host === zone.name || host.endsWith(`.${zone.name}`)),
+    );
+    if (!mine.length) return error(422, 'No DNS zone in this account covers the site domains');
+    site.managed_dns = true;
+    return json(200, mine);
   }
   match = /^\/sites\/([^/]+)\/deploys$/.exec(path);
   if (match && method === 'POST') {
@@ -266,6 +317,7 @@ function inspect() {
     deploys: site.deploys ?? 0,
     files: site.files ?? [],
     customDomain: site.custom_domain,
+    aliases: site.domain_aliases ?? [],
   }));
 }
 module.exports = { hosts, handle: wrap('netlify', dispatch), reset, inspect };

@@ -5,6 +5,7 @@ const netlify = require('./netlify.cjs');
 const vercel = require('./vercel.cjs');
 const edgeone = require('./edgeone.cjs');
 const sites = require('./sites.cjs');
+const dns = require('./dns.cjs');
 const platforms = { cloudflare, netlify, vercel, edgeone, sites };
 const platformDomains = [
   'netlify.com',
@@ -34,16 +35,19 @@ async function route(request, log = () => {}) {
     fake.hosts.some((entry) => matches(host, entry)),
   );
   if (platform) return platform.handle(request, url, log);
+  if (dns.ours(host)) return dns.handle(request, url, log);
   if (!underPlatform(host)) return null;
   log({ platform: 'blocked', method: request.method, path: url.pathname, status: 503 });
   return json(503, { message: `Blocked in test: no fake answers ${host}` });
 }
 function reset() {
   for (const fake of Object.values(platforms)) fake.reset();
+  dns.reset();
 }
 function inspect() {
-  return Object.fromEntries(
-    Object.entries(platforms).map(([name, fake]) => [name, fake.inspect()]),
-  );
+  return {
+    ...Object.fromEntries(Object.entries(platforms).map(([name, fake]) => [name, fake.inspect()])),
+    dns: dns.inspect(),
+  };
 }
 module.exports = { route, reset, inspect, platforms, platformDomains };

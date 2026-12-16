@@ -13,13 +13,20 @@ const {
   wrap,
   omit,
 } = require('./common.cjs');
+const dns = require('./dns.cjs');
 const hosts = ['api.cloudflare.com'];
 const subdomainName = 'fake-subdomain';
 let scripts;
 let assets;
 let sessions;
 let completions;
+let bound;
+const zones = [
+  { id: 'fake-zone-cf-harness', name: 'cf.harness.test', status: 'active' },
+  { id: 'fake-zone-waiting-harness', name: 'waiting.harness.test', status: 'pending' },
+];
 function reset() {
+  bound = new Map();
   scripts = new Map();
   assets = new Map();
   sessions = new Map();
@@ -53,7 +60,8 @@ const authError = () => fail(403, 1e4, 'Authentication error');
 const notFound = () => fail(404, 10007, 'This Worker does not exist on your account.');
 const scriptView = (script) => omit(script, ['manifest', 'subdomain', 'deployments']);
 function domainsFor(name) {
-  if (!name.endsWith('-test') || !scripts.has(name)) return [];
+  const added = [...bound.values()].filter((domain) => domain.service === name);
+  if (!name.endsWith('-test') || !scripts.has(name)) return added;
   return [
     {
       id: `fake-domain-${name}`,
@@ -64,7 +72,35 @@ function domainsFor(name) {
       environment: 'production',
       cert_id: 'fake-cert',
     },
+    ...added,
   ];
+}
+const covers = (host, zone) => host === zone || host.endsWith(`.${zone}`);
+async function attachDomain(request) {
+  const body = await readJson(request);
+  const zone = zones.find((candidate) => candidate.id === body?.zone_id);
+  if (!body?.hostname || !body.service || !zone)
+    return fail(400, 100117, 'hostname, service and zone_id are required');
+  if (!scripts.has(body.service))
+    return fail(404, 10007, 'This Worker does not exist on your account.');
+  if (!covers(body.hostname, zone.name))
+    return fail(400, 100118, `${body.hostname} is not in zone ${zone.name}`);
+  if (zone.status !== 'active') return fail(400, 1001, 'The zone is not active.');
+  const taken = bound.get(body.hostname);
+  if (taken && taken.service !== body.service)
+    return fail(409, 100116, 'Hostname already has an associated custom domain.');
+  const domain = {
+    id: `fake-domain-${hex(6)}`,
+    zone_id: zone.id,
+    zone_name: zone.name,
+    hostname: body.hostname,
+    service: body.service,
+    environment: 'production',
+    cert_id: `fake-cert-${hex(4)}`,
+  };
+  bound.set(domain.hostname, domain);
+  dns.point(domain.hostname, 'cloudflare', { automatic: true });
+  return ok(domain);
 }
 async function injected(kind, request) {
   if (kind === 'quota')
@@ -127,8 +163,18 @@ async function dispatch(request, url) {
     return activeToken(request);
   if (request.method === 'GET' && url.pathname === '/client/v4/zones') {
     const token = bearer(request);
-    if (isBadToken(token) || lacksWorkers(token)) return authError();
-    return ok([{ id: 'fake-zone-example-com', name: 'example.com', status: 'active' }]);
+    if (isBadToken(token) || lacksWorkers(token) || token.includes('no-zones')) return authError();
+    const list = zones.map((zone) => ({
+      ...zone,
+      account: { id: url.searchParams.get('account.id') },
+    }));
+    return json(200, {
+      success: true,
+      errors: [],
+      messages: [],
+      result: list,
+      result_info: { page: 1, per_page: 50, count: list.length, total_count: list.length },
+    });
   }
   if (
     request.method === 'GET' &&
@@ -163,6 +209,7 @@ async function dispatch(request, url) {
   if (method === 'GET' && path === '/workers/subdomain') return ok({ subdomain: subdomainName });
   if (method === 'GET' && path === '/workers/scripts')
     return ok([...scripts.values()].map(scriptView));
+  if (method === 'PUT' && path === '/workers/domains') return attachDomain(request);
   if (method === 'GET' && path === '/workers/domains') {
     const service = url.searchParams.get('service');
     const names = service ? [service] : [...scripts.keys()];
@@ -258,6 +305,11 @@ async function dispatch(request, url) {
   if (method === 'DELETE' && sub === '') {
     if (!scripts.delete(name)) return notFound();
     assets.delete(name);
+    for (const [host, domain] of bound)
+      if (domain.service === name) {
+        bound.delete(host);
+        dns.drop(host);
+      }
     return ok(null);
   }
   return fail(405, 7001, 'Method not allowed for this route');
@@ -269,6 +321,7 @@ function inspect() {
     files: Object.keys(script.manifest ?? {}),
     subdomainEnabled: script.subdomain?.enabled ?? false,
     notFoundHandling: script.assets_config?.not_found_handling ?? null,
+    domains: domainsFor(script.id).map((domain) => domain.hostname),
   }));
 }
 module.exports = { hosts, handle: wrap('cloudflare', dispatch), reset, inspect };

@@ -60,7 +60,8 @@ const call = (name: string, args: unknown): Frame[] => [
 ];
 
 const providers = new Set(['cloudflare', 'netlify', 'vercel', 'edgeone', 'edgeone-china']);
-const codePattern = /#(READY|SKILL|TOOLS|LIST|NEW|UPDATE|DELETE)\b([^\n]*)/;
+const codePattern =
+  /#(READY|SKILL|TOOLS|LIST|NEW|UPDATE|DELETE|DOMAINS|BIND|DOMAINSTATUS)\b([^\n]*)/;
 const reviewMarker = 'Review the current code changes';
 
 const findSites = `const findSites = (value) => !value || typeof value !== 'object' ? null : Array.isArray(value.sites) ? value.sites : Object.values(value).map(findSites).find(Boolean) ?? null;`;
@@ -169,6 +170,33 @@ function plan(body: Body) {
         code,
         frames: program(
           `${listSites} ${pickSite(provider(target), name)} if (!site) return { error: 'site_list 里没有这个网站', name: ${JSON.stringify(name)}, sites }; return await tools.delion({ command: 'site_delete', input: { siteId: site.siteId } });`,
+        ),
+      };
+    }
+    case 'DOMAINS':
+    case 'DOMAINSTATUS':
+    case 'BIND': {
+      const [target, name, domain] = args;
+      if (!name || (code === 'BIND' && !domain))
+        return {
+          code,
+          frames: say(
+            `#${code} 用法：#${code} <平台或 any> <项目名>${code === 'BIND' ? ' <域名>' : ''}`,
+          ),
+        };
+      const command = {
+        DOMAINS: 'site_domain_options',
+        DOMAINSTATUS: 'site_domain_status',
+        BIND: 'site_domain_bind',
+      }[code];
+      const input =
+        code === 'BIND'
+          ? `{ siteId: site.siteId, domain: ${JSON.stringify(domain)} }`
+          : '{ siteId: site.siteId }';
+      return {
+        code,
+        frames: program(
+          `${listSites} ${pickSite(provider(target), name)} if (!site) return { error: 'site_list 里没有这个网站', name: ${JSON.stringify(name)}, sites }; return await tools.delion({ command: '${command}', input: ${input} });`,
         ),
       };
     }

@@ -345,7 +345,7 @@ async function send(message: string) {
   await app.key('Enter');
 }
 
-const replyMarker = /#(NEW|UPDATE|LIST|DELETE|REVIEW) 结束。工具结果：/g;
+const replyMarker = /#(NEW|UPDATE|LIST|DELETE|REVIEW|DOMAINS|BIND|DOMAINSTATUS) 结束。工具结果：/g;
 const countReplies = async () => [...(await pageText(400_000)).matchAll(replyMarker)].length;
 const approvalButtons = async () =>
   (await app.find('允许本次')).filter((item) => item.tag === 'button');
@@ -391,13 +391,17 @@ async function turn(
     const text = await cardText();
     cards.push(text);
     cardShots.push(await shot(`${options.name ?? 'turn'}-card${round ? `-${round + 1}` : ''}`));
-    const gated = /公开发布网站|site_deploy|site_delete|删除/.test(text);
+    const gated = /公开发布网站|site_deploy|site_delete|删除|绑定自定义域名|site_domain_bind/.test(
+      text,
+    );
     const choice = gated ? (options.decide ?? 'deny') : 'allow';
     await app.click(choice === 'allow' ? '1 允许本次' : '2 拒绝', true);
     await sleep(800);
   }
   const card = cards
-    .filter((text) => /公开发布网站|site_deploy|site_delete|删除/.test(text))
+    .filter((text) =>
+      /公开发布网站|site_deploy|site_delete|删除|绑定自定义域名|site_domain_bind/.test(text),
+    )
     .join(' || ');
   const cardShot = cardShots.join(', ');
   await sleep(500);
@@ -1316,7 +1320,270 @@ async function accessPageCases() {
   }
 }
 
+interface Binding {
+  domain: string;
+  state: string;
+  records: { type: string; name: string; value: string }[];
+  note: string;
+}
+
+const domainProviders = ['cloudflare', 'netlify', 'vercel', 'edgeone-china'] as const;
+const domainPlans: Record<
+  (typeof domainProviders)[number],
+  { auto: string[]; manual: string[]; unsupported: string[]; domain: string; pending: string[] }
+> = {
+  cloudflare: {
+    auto: ['cf.harness.test'],
+    manual: [],
+    unsupported: ['waiting.harness.test', 'nf.harness.test', 'vc.harness.test'],
+    domain: 'www.cf.harness.test',
+    pending: [],
+  },
+  netlify: {
+    auto: ['nf.harness.test'],
+    manual: ['cf.harness.test', 'vc.harness.test'],
+    unsupported: [],
+    domain: 'www.elsewhere.harness.test',
+    pending: ['CNAME www.elsewhere.harness.test harness-dom-netlify.netlify.app'],
+  },
+  vercel: {
+    auto: ['vc.harness.test'],
+    manual: ['outside.harness.test', 'cf.harness.test', 'nf.harness.test'],
+    unsupported: [],
+    domain: 'www.outside.harness.test',
+    pending: ['CNAME www.outside.harness.test fake1d4fc829fe7.vercel-dns-017.com.'],
+  },
+  'edgeone-china': {
+    auto: [],
+    manual: ['cf.harness.test', 'nf.harness.test', 'vc.harness.test'],
+    unsupported: [],
+    domain: 'www.beian.harness.test',
+    pending: [
+      'TXT _edgeonereclaim',
+      'CNAME www.beian.harness.test www.beian.harness.test.eo.dnse5.com',
+    ],
+  },
+};
+const recordLine = (record: Binding['records'][number]) =>
+  `${record.type} ${record.name} ${record.value}`;
+const domainState = (id: string) => app.invoke<Binding[]>('deploy:domainStatus', id);
+
+async function domainCases() {
+  await newChat('自动批准', ['live']);
+  for (const provider of domainProviders) {
+    const name = `harness-dom-${provider}`;
+    const plan = domainPlans[provider];
+    const made = await turn(`#NEW ${provider} ${name}`, {
+      decide: 'allow',
+      name: `${provider}-dom-new`,
+      netlify: provider === 'netlify',
+      timeout: 90_000,
+    });
+    const site = made.sites.find((item) => item.name === name && item.provider === provider);
+    if (!site) {
+      check(
+        `N0-${provider}`,
+        '域名',
+        `${names[provider]} 先发布一个网站`,
+        false,
+        brief(made.reply, 300),
+        [made.shot],
+      );
+      continue;
+    }
+    const lookup = await turn(`#DOMAINS ${provider} ${name}`, { name: `${provider}-dom-options` });
+    const options = (await app.invoke('deploy:domainOptions', site.id)) as {
+      choices: { domain: string; binding: string }[];
+      rules: string[];
+    };
+    const kind = (domain: string) =>
+      options.choices.find((choice) => choice.domain === domain)?.binding;
+    const wrong = [
+      ...plan.auto.filter((domain) => kind(domain) !== 'auto'),
+      ...plan.manual.filter((domain) => kind(domain) !== 'manual'),
+      ...plan.unsupported.filter((domain) => kind(domain) !== 'unsupported'),
+    ];
+    check(
+      `N1-${provider}`,
+      '域名',
+      `${names[provider]} 没说域名时先查：列出账号里的域名和每个怎么绑，只读不改`,
+      !lookup.card &&
+        writes(lookup.platform).length === 0 &&
+        wrong.length === 0 &&
+        /choices/.test(lookup.reply) &&
+        (provider !== 'edgeone-china' || options.rules.some((rule) => rule.includes('备案'))),
+      `${options.choices.map((choice) => `${choice.domain}=${choice.binding}`).join(', ')}; 不符 ${wrong.join(', ') || '无'}; 平台 ${callList(lookup.platform)}`,
+      [lookup.shot],
+    );
+    if (provider === 'cloudflare') {
+      const denied = await turn(`#BIND ${provider} ${name} ${plan.domain}`, {
+        decide: 'deny',
+        name: 'cloudflare-dom-deny',
+      });
+      check(
+        'N2-cloudflare',
+        '域名',
+        '绑定前弹出确认卡片（平台、网站、域名、解析、影响），拒绝后不触达平台',
+        /绑定自定义域名/.test(denied.card) &&
+          /www\.cf\.harness\.test/.test(denied.card) &&
+          /解析/.test(denied.card) &&
+          /任何人都能/.test(denied.card) &&
+          writes(denied.platform).length === 0 &&
+          !(await sites()).find((item) => item.id === site.id)?.customDomain,
+        `${brief(denied.card, 300)}; 平台写请求 ${writes(denied.platform).length}`,
+        [denied.shot],
+      );
+      const outside = await turn(`#BIND ${provider} ${name} www.not-mine.test`, {
+        decide: 'allow',
+        name: 'cloudflare-dom-outside',
+      });
+      check(
+        'N3-cloudflare',
+        '域名',
+        'Cloudflare 绑定不在本账号的域名：直接说明原因，不发绑定请求',
+        /不在这个 Cloudflare 账号里/.test(outside.reply) && writes(outside.platform).length === 0,
+        brief(outside.reply, 300),
+        [outside.shot],
+      );
+    }
+    if (provider === 'edgeone-china') {
+      const unfiled = await turn(`#BIND ${provider} ${name} www.plain.harness.test`, {
+        decide: 'allow',
+        name: 'edgeone-dom-unfiled',
+      });
+      check(
+        'N3-edgeone-china',
+        '域名',
+        'EdgeOne 中国站：确认卡片提醒备案；没备案的域名被平台拒绝时原样告诉用户',
+        /备案/.test(unfiled.card) &&
+          /ICP filing/.test(unfiled.reply) &&
+          !(await sites()).find((item) => item.id === site.id)?.customDomain,
+        `${brief(unfiled.card, 200)} / ${brief(unfiled.reply, 250)}`,
+        [unfiled.shot],
+      );
+    }
+    const bound = await turn(`#BIND ${provider} ${name} ${plan.domain}`, {
+      decide: 'allow',
+      name: `${provider}-dom-bind`,
+    });
+    const first = (await domainState(site.id)).find((binding) => binding.domain === plan.domain);
+    const lines = (first?.records ?? []).map(recordLine);
+    const expected = plan.pending.length ? 'pending' : 'active';
+    check(
+      `N4-${provider}`,
+      '域名',
+      plan.pending.length
+        ? `${names[provider]} 绑定后给出要添加的解析记录，等待解析`
+        : `${names[provider]} DNS 在平台上：绑定后自动生效`,
+      Boolean(bound.card) &&
+        first?.state === expected &&
+        plan.pending.every((line) => lines.some((value) => value.startsWith(line))) &&
+        (expected !== 'pending' ||
+          !(await sites()).find((item) => item.id === site.id)?.customDomain),
+      `状态 ${first?.state ?? '没有绑定'}; 记录 ${lines.join(' | ') || '无'}; ${brief(bound.reply, 200)}`,
+      [bound.shot],
+    );
+    if (!plan.pending.length) continue;
+    await sleep(9000);
+    const later = await turn(`#DOMAINSTATUS ${provider} ${name}`, {
+      name: `${provider}-dom-status`,
+    });
+    const after = (await sites()).find((item) => item.id === site.id);
+    check(
+      `N5-${provider}`,
+      '域名',
+      `${names[provider]} 用户加好记录后再查：变成已生效，网站页改用这个域名`,
+      /"state"\s*:\s*"active"/.test(later.reply) &&
+        after?.customDomain === plan.domain &&
+        writes(later.platform).every((entry) => (entry.path ?? '').endsWith('verify')),
+      `登记域名 ${after?.customDomain ?? '无'}; 平台 ${callList(later.platform)}; ${brief(later.reply, 200)}`,
+      [later.shot],
+    );
+  }
+  await domainPageCases();
+}
+
+async function domainPageCases() {
+  const target = (await sites()).find((site) => site.name === 'harness-dom-vercel');
+  if (!target) return;
+  await app.click('网站', true);
+  await sleep(1200);
+  await rowButton(target.name, '自定义域名');
+  const opened = await until(async () => {
+    const value = await pageText(6000);
+    return value.includes('账号里查到的域名') && value.includes('已生效') ? value : null;
+  }, 20_000);
+  const openedShot = await shot('domains-dialog');
+  check(
+    'N6',
+    '域名',
+    '「网站」页的「自定义域名」：列出已绑定域名和状态、账号里查到的域名、平台规则',
+    Boolean(opened?.includes('www.outside.harness.test')) &&
+      Boolean(opened?.includes('vc.harness.test')) &&
+      Boolean(opened?.includes('自动配置')),
+    brief(opened?.slice(-500) ?? '对话框没有打开', 350),
+    [openedShot],
+  );
+  const before = platformLines().length;
+  await clickButtonIn('[role=dialog]', 'vc.harness.test');
+  await sleep(400);
+  await clickButtonIn('[role=dialog]', '绑定');
+  const confirm = await until(
+    async () => ((await app.find('绑定自定义域名')).length ? pageText(4000) : null),
+    5000,
+  );
+  const confirmShot = await shot('domains-dialog-confirm');
+  await clickButtonIn('[role=alertdialog]', '绑定');
+  const done = await until(async () => {
+    const states = await domainState(target.id);
+    return states.find((binding) => binding.domain === 'www.vc.harness.test') ?? null;
+  }, 20_000);
+  await sleep(800);
+  const calls = platformLines().slice(before);
+  check(
+    'N7',
+    '域名',
+    '在对话框里点账号里的域名、确认后绑定：先弹确认，绑定后显示已生效',
+    Boolean(confirm?.includes('www.vc.harness.test')) &&
+      done?.state === 'active' &&
+      calls.some(
+        (call) => call.method === 'POST' && /\/v10\/projects\/.+\/domains$/.test(call.path ?? ''),
+      ),
+    `${brief(confirm?.slice(-250) ?? '没有确认', 200)}; 平台 ${callList(calls)}`,
+    [confirmShot, await shot('domains-dialog-bound')],
+  );
+  await clickButtonIn('[role=dialog]', '关闭');
+  await sleep(600);
+  const removable = (await sites()).find((site) => site.name === 'harness-dom-netlify');
+  if (removable) {
+    await rowButton(removable.name, '删除');
+    await sleep(600);
+    await confirmDelete();
+    const toast = await until(async () => {
+      const value = await pageText(4000);
+      return value.includes('DNS 服务商') ? value : null;
+    }, 30_000);
+    check(
+      'N8',
+      '域名',
+      '删除绑了自定义域名的网站：提醒到 DNS 服务商删掉手动加的记录',
+      Boolean(toast) && !(await sites()).some((site) => site.id === removable.id),
+      brief(toast?.slice(-250) ?? '没有提醒', 200),
+      [await shot('domains-delete')],
+    );
+  }
+}
+
+async function clearToasts() {
+  const open = await app.evaluate<number>(`
+    const buttons = [...document.querySelectorAll('[aria-label="关闭通知"]')];
+    for (const button of buttons) button.click();
+    return buttons.length;`);
+  if (open) await sleep(400);
+}
+
 async function rowButton(name: string, label: string) {
+  await clearToasts();
   const point = await app.evaluate<{ x: number; y: number } | null>(`
     const rows = [...document.querySelectorAll('li, article, tr, [role=listitem], div')].filter((el) => el.innerText.includes(${JSON.stringify(name)}) && [...el.querySelectorAll('button')].some((b) => b.innerText.trim() === ${JSON.stringify(label)} || b.getAttribute('aria-label') === ${JSON.stringify(label)}));
     rows.sort((a, b) => a.innerText.length - b.innerText.length);
@@ -1575,6 +1842,7 @@ async function main() {
     ['E', platformCases],
     ['P', accessCases],
     ['D', defaultCases],
+    ['N', domainCases],
     ['G', pageCases],
     ['M', missingCredentialCases],
     ['R', libraryCases],

@@ -16,6 +16,7 @@ const {
   wrap,
   omit,
 } = require('./common.cjs');
+const dns = require('./dns.cjs');
 const hosts = ['pages-api.edgeone.ai', 'pages-api.cloud.tencent.com', '.myqcloud.com'];
 const sites = { 'pages-api.edgeone.ai': 'global', 'pages-api.cloud.tencent.com': 'china' };
 const buckets = {
@@ -100,6 +101,29 @@ async function injected(kind, request) {
     return text(504, 'Gateway Timeout (fake: waited 10 minutes)');
   }
   return null;
+}
+const filed = (domain) => domain.endsWith('.beian.harness.test');
+const coversMainland = (site, project) => site === 'china' && project.Area !== 'overseas';
+function pagesDomains(project) {
+  const custom = project.CustomDomains.map((entry) => {
+    const live = dns.live(entry.Domain) || !dns.ours(entry.Domain);
+    return {
+      Type: 'Custom',
+      Domain: entry.Domain,
+      Status: live ? 'Pass' : 'Verify',
+      Cname: `${entry.Domain}.eo.dnse5.com`,
+      OwnershipVerification: live
+        ? null
+        : {
+            DnsVerification: {
+              Subdomain: '_edgeonereclaim',
+              RecordType: 'TXT',
+              RecordValue: `edgeone-verify-${entry.Token}`,
+            },
+          },
+    };
+  });
+  return [{ Type: 'Preset', Domain: project.PresetDomain, Status: 'Pass' }, ...custom];
 }
 function filterProjects(store, filters) {
   let list = [...store.projects.values()];
@@ -244,9 +268,43 @@ async function gateway(request, url, site) {
         return businessError('InvalidParameter', 'Text is required.');
       return success({ Token: hex(16), Timestamp: nowSeconds() });
     }
+    case 'CreatePagesZoneCustomDomain': {
+      const target = project(body.ProjectId);
+      if (!target) return businessError('ResourceNotFound', 'The project does not exist.');
+      const domain = String(body.Domain ?? '').toLowerCase();
+      if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain))
+        return businessError('InvalidParameter', 'Domain is invalid.');
+      const taken = Object.values(stores).some((other) =>
+        [...other.projects.values()].some((item) =>
+          item.CustomDomains.some((entry) => entry.Domain === domain),
+        ),
+      );
+      if (taken)
+        return businessError('ResourceInUse.Domain', `The domain ${domain} is already in use.`);
+      if (coversMainland(site, target) && !filed(domain))
+        return businessError(
+          'InvalidParameterValue.DomainNotFiled',
+          `The domain ${domain} has not completed ICP filing, which is required when the acceleration area includes the Chinese mainland.`,
+        );
+      target.CustomDomains.push({ Domain: domain, Status: 'Verify', Token: hex(8) });
+      dns.point(domain, 'edgeone', { automatic: false });
+      return success({});
+    }
+    case 'DescribePagesZoneCustomDomains': {
+      const target = project(body.ProjectId);
+      if (!target) return businessError('ResourceNotFound', 'The project does not exist.');
+      const wanted = Array.isArray(body.CustomDomains)
+        ? body.CustomDomains.map((entry) => String(entry?.Domain ?? ''))
+        : null;
+      const list = pagesDomains(target).filter((entry) => !wanted || wanted.includes(entry.Domain));
+      for (const entry of target.CustomDomains)
+        entry.Status = list.find((row) => row.Domain === entry.Domain)?.Status ?? entry.Status;
+      return success({ PagesDomains: list, TotalCount: list.length });
+    }
     case 'DeletePagesProject': {
       const target = project(body.ProjectId);
       if (!target) return businessError('ResourceNotFound', 'The project does not exist.');
+      for (const entry of target.CustomDomains) dns.drop(entry.Domain);
       store.projects.delete(target.ProjectId);
       store.deployments.delete(target.ProjectId);
       return success({});
