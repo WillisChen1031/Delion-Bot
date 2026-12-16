@@ -59,7 +59,7 @@ const call = (name: string, args: unknown): Frame[] => [
   frame({}, 'tool_calls'),
 ];
 
-const providers = new Set(['cloudflare', 'netlify', 'vercel', 'edgeone']);
+const providers = new Set(['cloudflare', 'netlify', 'vercel', 'edgeone', 'edgeone-china']);
 const codePattern = /#(READY|SKILL|TOOLS|LIST|NEW|UPDATE|DELETE)\b([^\n]*)/;
 const reviewMarker = 'Review the current code changes';
 

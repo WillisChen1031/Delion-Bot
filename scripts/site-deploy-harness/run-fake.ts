@@ -77,7 +77,7 @@ const names: Record<(typeof providers)[number], string> = {
   cloudflare: 'Cloudflare',
   netlify: 'Netlify',
   vercel: 'Vercel',
-  edgeone: 'EdgeOne',
+  edgeone: 'EdgeOne 国际站',
 };
 
 const merge = process.env.HARNESS_MERGE === '1' && existsSync(join(out, 'results.json'));

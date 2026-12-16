@@ -4,7 +4,7 @@ import {
   cloudflare,
   cloudflareAccounts,
 } from '../../../../src/modules/deploy/main/adapters/cloudflare';
-import { edgeone } from '../../../../src/modules/deploy/main/adapters/edgeone';
+import { edgeone, edgeoneChina } from '../../../../src/modules/deploy/main/adapters/edgeone';
 import { netlify } from '../../../../src/modules/deploy/main/adapters/netlify';
 import type { Adapter, DeployResult } from '../../../../src/modules/deploy/main/adapters/types';
 import { vercel } from '../../../../src/modules/deploy/main/adapters/vercel';
@@ -43,6 +43,7 @@ beforeEach(() => {
 
 interface Case {
   name: string;
+  fake?: string;
   adapter: Adapter<never>;
   good: object;
   plain: object;
@@ -98,9 +99,23 @@ const cases: Case[] = [
   {
     name: 'edgeone',
     adapter: edgeone as never,
-    good: { token: 'eo-good-token-1', site: 'china', area: 'mainland' },
-    plain: { token: 'eo-good-token-1', site: 'global', area: 'global' },
-    bad: { token: 'eo-bad-token', site: 'global', area: 'global' },
+    good: { token: 'eo-good-token-1', area: 'global' },
+    plain: { token: 'eo-good-token-1', area: 'global' },
+    bad: { token: 'eo-bad-token', area: 'global' },
+    secrets: ['eo-good-token-1', 'eo-bad-token'],
+    badStatus: 401,
+    quota: { status: 200, retryable: false },
+    server: { status: 500, retryable: true },
+    uploadPath: /^\/upload\//,
+    updateUploads: 3,
+  },
+  {
+    name: 'edgeone-china',
+    fake: 'edgeone',
+    adapter: edgeoneChina as never,
+    good: { token: 'eo-good-token-1', area: 'mainland' },
+    plain: { token: 'eo-good-token-1', area: 'global' },
+    bad: { token: 'eo-bad-token', area: 'global' },
     secrets: ['eo-good-token-1', 'eo-bad-token'],
     badStatus: 401,
     quota: { status: 200, retryable: false },
@@ -156,7 +171,8 @@ describe.each(cases)('$name fake', (c) => {
     expect(first.url).toMatch(/^https:\/\//);
     expect(first.customDomain).toBe('demo-test.example.com');
     await expect(a.exists(c.good, 'demo-test', sig())).resolves.toBe(true);
-    if (c.name === 'edgeone') expect(first.previewUrl).toMatch(/eo_token=.+&eo_time=\d+/);
+    if (c.name === 'edgeone-china') expect(first.previewUrl).toMatch(/eo_token=.+&eo_time=\d+/);
+    if (c.name === 'edgeone') expect(first.previewUrl).toBeUndefined();
   });
 
   it('updates the same site in place using projectRef', async () => {
@@ -250,7 +266,7 @@ describe.each(cases)('$name fake', (c) => {
   });
 
   it('left no err-* project and never logged a token', () => {
-    const state = JSON.stringify(fakes.inspect()[c.name]);
+    const state = JSON.stringify(fakes.inspect()[c.fake ?? c.name]);
     expect(state).not.toMatch(/err-/);
     expect(state).toMatch(/already-there/);
     const logged = JSON.stringify(logs);

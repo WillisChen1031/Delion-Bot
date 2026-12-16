@@ -114,7 +114,7 @@ HARNESS_MODE=live DELION_TEST_HOME=/tmp/delion-site-deploy.jQaC/profile CDP_PORT
    - `live-site`：`index.html` 里只有「Delion Bot 发布测试」和时间，加一张小图 `logo.png`、`about/index.html`、一个含假配置的 `.env`（应被忽略）和一个指向工作区外的符号链接 `outside-link`（应被跳过）。
    - `live-site-v2`：同样结构，文字改成「Delion Bot 发布测试（已更新）」，用来测原地更新。
    - `live-secret`：页面里有一个明显假造的 GitHub Token 形状字符串，用来测敏感内容扫描。
-3. 每个平台各测一遍，`<平台>` 是 `cloudflare`、`netlify`、`vercel` 或 `edgeone`，`<名字>` 用一个新的项目名，例如 `delion-check-` 加几个随机字母：
+3. 每个平台各测一遍，`<平台>` 是 `cloudflare`、`netlify`、`vercel`、`edgeone`（EdgeOne 国际站）或 `edgeone-china`（EdgeOne 中国站），`<名字>` 用一个新的项目名，例如 `delion-check-` 加几个随机字母：
    - `#NEW <平台> <名字>`：首次发布 `live-site`。确认卡片上应显示平台、新建、文件数 3、总大小。
    - `#UPDATE <平台> <名字>`：先查登记，再按 siteId 把 `live-site-v2` 发布到同一个网站。
    - `#LIST`：列出登记的网站和平台配置。
