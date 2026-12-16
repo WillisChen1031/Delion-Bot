@@ -4,7 +4,8 @@ const cloudflare = require('./cloudflare.cjs');
 const netlify = require('./netlify.cjs');
 const vercel = require('./vercel.cjs');
 const edgeone = require('./edgeone.cjs');
-const platforms = { cloudflare, netlify, vercel, edgeone };
+const sites = require('./sites.cjs');
+const platforms = { cloudflare, netlify, vercel, edgeone, sites };
 const platformDomains = [
   'netlify.com',
   'netlify.app',
@@ -13,6 +14,11 @@ const platformDomains = [
   'cloudflare.com',
   'workers.dev',
   'edgeone.ai',
+  'edgeone.app',
+  'edgeone.cool',
+  'edgeone.run',
+  'edgeone.site',
+  'example.com',
   'tencent.com',
   'tencentcloudapi.com',
   'myqcloud.com',

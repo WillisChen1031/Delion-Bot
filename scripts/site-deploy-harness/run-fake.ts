@@ -22,6 +22,8 @@ interface Site {
   workspaceDir: string;
   updatedAt: string;
   lastState: {
+    access?: { kind: string; note: string; checked: boolean; checkedAt: string };
+    deploymentUrl?: string;
     fileCount: number;
     totalBytes: number;
     ignored: string[];
@@ -35,6 +37,7 @@ interface PlatformEntry {
   method?: string;
   path?: string;
   status?: number | string;
+  authorization?: string;
 }
 
 interface Result {
@@ -879,6 +882,7 @@ async function platformCases() {
       `${site?.url ?? '无登记'}; 平台 ${callList(first.platform)}; ${brief(first.reply, 200)}`,
       [first.shot],
     );
+    accessCheck(provider, name, site, first);
     const second = await turn(`#UPDATE ${provider} ${name}`, {
       name: `${provider}-update`,
       netlify: provider === 'netlify',
@@ -904,6 +908,19 @@ async function platformCases() {
       /已有名为 already-there 的项目/.test(clash.reply) && writes(clash.platform).length === 0,
       brief(clash.reply, 250),
       [clash.shot],
+    );
+    const own = await turn(`#NEW ${provider} ${name}`, { name: `${provider}-clash-own` });
+    check(
+      `F6-${provider}`,
+      '15',
+      `${names[provider]} 同名冲突：本机已登记过同名网站时，提示里给出它的 siteId，不说没登记`,
+      Boolean(site) &&
+        own.reply.includes(`siteId ${site?.id}`) &&
+        /要更新它，请传这个 siteId/.test(own.reply) &&
+        !/没有它的发布记录/.test(own.reply) &&
+        writes(own.platform).length === 0,
+      brief(own.reply, 250),
+      [own.shot],
     );
     for (const [id, failure, retryable] of [
       ['F2', 'badtoken', false],
@@ -939,6 +956,117 @@ async function platformCases() {
       !timeout.sites.some((item) => item.name === 'err-timeout-vercel'),
     brief(timeout.reply, 300),
     [timeout.shot],
+  );
+}
+
+function accessCheck(
+  provider: (typeof providers)[number],
+  name: string,
+  site: Site | undefined,
+  first: Turn,
+) {
+  const access = site?.lastState.access;
+  const visits = first.platform.filter((entry) => entry.platform === 'sites');
+  const said = (kind: string) =>
+    new RegExp(`"access"\\s*:\\s*\\{\\s*"kind"\\s*:\\s*"${kind}"`).test(first.reply);
+  const opened =
+    access?.kind === 'public' &&
+    access.checked &&
+    said('public') &&
+    visits.length > 0 &&
+    visits.every((entry) => entry.authorization === 'none' && Number(entry.status) < 400);
+  const pass = {
+    cloudflare: opened,
+    netlify: opened,
+    vercel:
+      opened &&
+      site?.url === `https://${name}.vercel.app` &&
+      /"deploymentUrl"\s*:\s*"\s*https:\/\/[^"]*-fake-team\.vercel\.app"/.test(first.reply),
+    edgeone: opened && !/"previewUrl"/.test(first.reply),
+    'edgeone-china':
+      access?.kind === 'preview' &&
+      said('preview') &&
+      /3 小时/.test(access.note) &&
+      /"previewUrl"\s*:\s*"\s*https:\/\/[^"]*eo_token=[^"]*eo_time=/.test(first.reply) &&
+      /"previewExpiresAt"\s*:\s*"\d{4}-/.test(first.reply),
+  }[provider];
+  check(
+    `E6-${provider}`,
+    subtasks[provider],
+    provider === 'edgeone-china'
+      ? 'EdgeOne 中国站：默认域名只能用预览链接打开，结果里给出预览链接和失效时间，不说任何人都能打开'
+      : provider === 'edgeone'
+        ? 'EdgeOne 国际站：先按文档当作只能用预览链接，发布后打开默认域名能打开才写任何人能打开，不再给预览链接'
+        : `${names[provider]}：存下访客能打开的地址，发布后不带登录打开一次确认，结果如实写明`,
+    Boolean(pass),
+    `网址 ${site?.url ?? '无'}; access ${JSON.stringify(access ?? null)}; 访问 ${
+      visits
+        .map((entry) => `${entry.status}${entry.authorization === 'none' ? '' : ' 带了凭据'}`)
+        .join(', ') || '无'
+    }`,
+    [first.shot],
+  );
+}
+
+async function accessCases() {
+  await newChat('自动批准', ['live']);
+  const locked = await turn('#NEW netlify private-harness', {
+    decide: 'allow',
+    name: 'access-netlify-private',
+    netlify: true,
+  });
+  const site = locked.sites.find((item) => item.name === 'private-harness');
+  const access = site?.lastState.access;
+  check(
+    'P1',
+    '6',
+    'Netlify 项目对访客是私有的（返回 401）时，确认卡片先说明可能私有，结果和登记都写明访客打不开以及去哪里改',
+    /Netlify 新项目可能默认是私有的/.test(locked.card) &&
+      access?.kind === 'restricted' &&
+      access.checked &&
+      /Project visibility/.test(access.note) &&
+      /"kind"\s*:\s*"restricted"/.test(locked.reply),
+    `${brief(locked.card, 200)} / access ${JSON.stringify(access ?? null)}`,
+    [locked.shot],
+  );
+  const again = await turn('#UPDATE netlify private-harness', {
+    decide: 'deny',
+    name: 'access-netlify-update-card',
+  });
+  check(
+    'P2',
+    '6',
+    '更新已登记网站时，确认卡片的公开范围写上次发布后实际确认到的情况',
+    /公开范围/.test(again.card) &&
+      /上次发布后/.test(again.card) &&
+      /Project visibility/.test(again.card) &&
+      writes(again.platform).length === 0,
+    brief(again.card, 400),
+    [again.shot],
+  );
+  const china = await turn('#NEW edgeone-china harness-p-china', {
+    decide: 'deny',
+    name: 'access-china-card',
+  });
+  check(
+    'P3',
+    '8',
+    'EdgeOne 中国站首次发布的确认卡片写明默认域名只能用约 3 小时的预览链接打开',
+    /只能用预览链接打开/.test(china.card) && /3 小时/.test(china.card) && /备案/.test(china.card),
+    brief(china.card, 400),
+    [china.shot],
+  );
+  const vercelCard = await turn('#NEW vercel harness-p-vercel', {
+    decide: 'deny',
+    name: 'access-vercel-card',
+  });
+  check(
+    'P4',
+    '7',
+    'Vercel 首次发布的确认卡片写明保存正式地址，每次部署的单独地址要登录',
+    /保存的是 Vercel 的正式地址/.test(vercelCard.card) && /要登录 Vercel/.test(vercelCard.card),
+    brief(vercelCard.card, 400),
+    [vercelCard.shot],
   );
 }
 
@@ -1032,6 +1160,7 @@ async function pageCases() {
       [previewShot, await shot('page-update-done')],
     );
   }
+  await accessPageCases();
   const removable = listed.find((site) => site.name === 'harness-cloudflare');
   if (removable) {
     const before = platformLines().length;
@@ -1075,6 +1204,72 @@ async function pageCases() {
       calls.map((call) => `${call.method} ${call.path} ${call.status}`).join(', '),
       [await shot(`page-delete-${provider}`)],
     );
+  }
+}
+
+async function rowText(name: string) {
+  return app.evaluate<string>(`
+    const rows = [...document.querySelectorAll('li, article, tr, [role=listitem], div')].filter((el) => el.innerText.includes(${JSON.stringify(name)}) && [...el.querySelectorAll('button')].some((b) => b.innerText.trim() === '删除' || b.getAttribute('aria-label') === '删除'));
+    rows.sort((a, b) => a.innerText.length - b.innerText.length);
+    return rows[0]?.innerText ?? '';`);
+}
+
+async function accessPageCases() {
+  await app.click('网站', true);
+  await sleep(1000);
+  const open = await rowText('harness-netlify');
+  const locked = await rowText('private-harness');
+  const preview = await rowText('harness-edgeone-china');
+  const buttons = await app.evaluate<string[]>(`
+    return [...document.querySelectorAll('button')].map((b) => b.innerText.trim()).filter(Boolean);`);
+  check(
+    'G8',
+    '12',
+    '「网站」页面每行写明谁能打开：公开的、访客打不开的（带去哪里改）、只能用预览链接的（带打开和复制预览链接按钮）',
+    /任何人可打开/.test(open) &&
+      /访客打不开/.test(locked) &&
+      /Project visibility/.test(locked) &&
+      /只能用预览链接/.test(preview) &&
+      /打开预览链接/.test(preview) &&
+      /复制预览链接/.test(preview) &&
+      buttons.includes('复制预览链接'),
+    `${brief(open, 120)} | ${brief(locked, 160)} | ${brief(preview, 160)}`,
+    [await shot('sites-page-access')],
+  );
+  const china = (await sites()).find((site) => site.name === 'harness-edgeone-china');
+  if (china) {
+    const before = platformLines().length;
+    await rowButton(china.name, '复制预览链接');
+    const toast = await until(async () => {
+      const value = await pageText(3000);
+      return value.includes('已复制预览链接') || value.includes('复制失败') ? value : null;
+    }, 8000);
+    const clipboard = await app.evaluate<string>(
+      'return await navigator.clipboard.readText().catch(() => "")',
+    );
+    const host = new URL(china.url).host;
+    const signed = platformLines()
+      .slice(before)
+      .some((entry) => entry.action === 'DescribePagesEncipherToken');
+    check(
+      'G9',
+      '12',
+      '「网站」页面复制 EdgeOne 中国站的预览链接时重新签一个，提示里写明约 3 小时内有效',
+      Boolean(toast?.includes('已复制预览链接')) &&
+        /3 小时/.test(toast ?? '') &&
+        clipboard.startsWith(`https://${host}`) &&
+        /eo_token=[^&]+&eo_time=\d+/.test(clipboard) &&
+        signed,
+      `${brief(toast?.slice(-200) ?? '无提示', 150)}; 剪贴板 ${clipboard.replace(/eo_token=[^&]+/, 'eo_token=…') || '读不到'}`,
+      [await shot('copy-preview-link')],
+    );
+  }
+  const privateSite = (await sites()).find((site) => site.name === 'private-harness');
+  if (privateSite) {
+    await rowButton(privateSite.name, '删除');
+    await sleep(600);
+    await confirmDelete();
+    await until(async () => !(await sites()).some((item) => item.id === privateSite.id), 30_000);
   }
 }
 
@@ -1335,6 +1530,7 @@ async function main() {
     ['C', directoryCases],
     ['L', limitCases],
     ['E', platformCases],
+    ['P', accessCases],
     ['D', defaultCases],
     ['G', pageCases],
     ['M', missingCredentialCases],

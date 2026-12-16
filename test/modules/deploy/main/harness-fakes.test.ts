@@ -8,6 +8,7 @@ import { edgeone, edgeoneChina } from '../../../../src/modules/deploy/main/adapt
 import { netlify } from '../../../../src/modules/deploy/main/adapters/netlify';
 import type { Adapter, DeployResult } from '../../../../src/modules/deploy/main/adapters/types';
 import { vercel } from '../../../../src/modules/deploy/main/adapters/vercel';
+import { siteAccessAfterDeploy } from '../../../../src/modules/deploy/main/access';
 import { DeployError } from '../../../../src/modules/deploy/main/errors';
 import { provideTestHostPorts } from '../../../core/host-mock';
 import { file, memoryDatabase } from './fake-platform';
@@ -171,8 +172,11 @@ describe.each(cases)('$name fake', (c) => {
     expect(first.url).toMatch(/^https:\/\//);
     expect(first.customDomain).toBe('demo-test.example.com');
     await expect(a.exists(c.good, 'demo-test', sig())).resolves.toBe(true);
-    if (c.name === 'edgeone-china') expect(first.previewUrl).toMatch(/eo_token=.+&eo_time=\d+/);
-    if (c.name === 'edgeone') expect(first.previewUrl).toBeUndefined();
+    if (c.name.startsWith('edgeone')) {
+      expect(first.url).toBe('https://demo-test.example.com');
+      expect(first.access?.kind).toBe('public');
+      expect(first.previewUrl).toBeUndefined();
+    }
   });
 
   it('updates the same site in place using projectRef', async () => {
@@ -199,6 +203,16 @@ describe.each(cases)('$name fake', (c) => {
       ctx(),
     );
     expect(plain.customDomain).toBeNull();
+    if (c.name.startsWith('edgeone')) {
+      expect(plain.access?.kind).toBe('preview');
+      expect(plain.previewUrl).toMatch(/eo_token=.+&eo_time=\d+/);
+      expect(Date.parse(plain.previewExpiresAt ?? '') - Date.now()).toBeGreaterThan(2.9 * 3600e3);
+    }
+    if (c.name === 'vercel') {
+      expect(plain.url).toBe('https://plain-site.vercel.app');
+      expect(plain.deploymentUrl).toMatch(/^https:\/\/plain-site-.+-fake-team\.vercel\.app$/);
+      expect(plain.access?.kind).toBe('public');
+    }
     await expect(a.remove(c.plain, plain.projectRef, sig())).resolves.toBe('removed');
   });
 
@@ -293,10 +307,101 @@ describe('cloudflare accounts fake', () => {
 
 describe('index.route', () => {
   it('503 for other platform hosts, null outside them', async () => {
-    const blocked = await fakes.route(new Request('https://foo.workers.dev/'));
+    const blocked = await fakes.route(new Request('https://dash.cloudflare.com/'));
     expect(blocked?.status).toBe(503);
+    const login = await fakes.route(new Request('https://vercel.com/sso-api'));
+    expect(login?.status).toBe(503);
     const qcloud = await fakes.route(new Request('https://service.qcloud.com/x'));
     expect(qcloud?.status).toBe(503);
     await expect(fakes.route(new Request('https://example.org/'))).resolves.toBeNull();
+  });
+});
+
+describe('sites fake', () => {
+  const visit = async (url: string) => (await fakes.route(new Request(url)))!;
+
+  it('answers visitors the way each default domain does for a new project', async () => {
+    expect((await visit('https://foo.workers.dev/')).status).toBe(200);
+    expect((await visit('https://open-site.netlify.app/')).status).toBe(200);
+    expect((await visit('https://private-site.netlify.app/')).status).toBe(401);
+    expect((await visit('https://demo.vercel.app/')).status).toBe(200);
+    const locked = await visit('https://demo-fake-team.vercel.app/');
+    expect(locked.status).toBe(307);
+    expect(locked.headers.get('location')).toMatch(/^https:\/\/vercel\.com\/sso-api\?url=/);
+    expect((await visit('https://demo-1a2b.edgeone.app/')).status).toBe(200);
+    expect((await visit('https://demo-1a2b.edgeone.cool/')).status).toBe(401);
+    expect((await visit('https://demo-1a2b.edgeone.cool/?eo_token=t&eo_time=1')).status).toBe(200);
+    expect((await visit('https://demo-test.example.com/')).status).toBe(200);
+  });
+
+  it('lets the app tell who can open what it published', async () => {
+    const netlifyDeploy = await netlify.deploy(
+      { token: 'nf-good-token-1' } as never,
+      { name: 'private-check', files: site('p'), spa: false, projectRef: null },
+      ctx(),
+    );
+    const closed = await siteAccessAfterDeploy(
+      'netlify',
+      netlifyDeploy.url,
+      netlifyDeploy.access,
+      sig(),
+      0,
+    );
+    expect(closed).toMatchObject({ kind: 'restricted', checked: true });
+    expect(closed.note).toMatch(/Project visibility/);
+    await netlify.remove({ token: 'nf-good-token-1' } as never, netlifyDeploy.projectRef, sig());
+
+    const vercelDeploy = await vercel.deploy(
+      { token: 'vc-good-token-1' } as never,
+      { name: 'open-check', files: site('o'), spa: false, projectRef: null },
+      ctx(),
+    );
+    expect(vercelDeploy.url).toBe('https://open-check.vercel.app');
+    const open = await siteAccessAfterDeploy(
+      'vercel',
+      vercelDeploy.url,
+      vercelDeploy.access,
+      sig(),
+      0,
+    );
+    expect(open).toMatchObject({ kind: 'public', checked: true });
+    const scope = await siteAccessAfterDeploy(
+      'vercel',
+      vercelDeploy.deploymentUrl ?? '',
+      undefined,
+      sig(),
+      0,
+    );
+    expect(scope).toMatchObject({ kind: 'restricted', checked: true });
+    await vercel.remove({ token: 'vc-good-token-1' } as never, vercelDeploy.projectRef, sig());
+
+    const locked = await vercel.deploy(
+      { token: 'vc-good-token-1' } as never,
+      { name: 'locked-check', files: site('l'), spa: false, projectRef: null },
+      ctx(),
+    );
+    expect(locked.access).toMatchObject({ kind: 'restricted' });
+    await vercel.remove({ token: 'vc-good-token-1' } as never, locked.projectRef, sig());
+
+    const china = await edgeoneChina.deploy(
+      { token: 'eo-good-token-1', area: 'mainland' } as never,
+      { name: 'preview-check', files: site('c'), spa: false, projectRef: null },
+      ctx(),
+    );
+    const preview = await siteAccessAfterDeploy('edgeone-china', china.url, china.access, sig(), 0);
+    expect(preview).toMatchObject({ kind: 'preview', checked: true });
+    expect((await visit(china.previewUrl!)).status).toBe(200);
+    expect((await visit(china.url)).status).toBe(401);
+    await edgeoneChina.remove({ token: 'eo-good-token-1' } as never, china.projectRef, sig());
+
+    const intl = await edgeone.deploy(
+      { token: 'eo-good-token-1', area: 'global' } as never,
+      { name: 'intl-check', files: site('i'), spa: false, projectRef: null },
+      ctx(),
+    );
+    expect(intl.access).toMatchObject({ kind: 'preview' });
+    const opened = await siteAccessAfterDeploy('edgeone', intl.url, intl.access, sig(), 0);
+    expect(opened).toMatchObject({ kind: 'public', checked: true });
+    await edgeone.remove({ token: 'eo-good-token-1' } as never, intl.projectRef, sig());
   });
 });

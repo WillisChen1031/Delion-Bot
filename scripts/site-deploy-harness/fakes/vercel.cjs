@@ -35,6 +35,11 @@ function makeProject(name) {
     alias: [],
     targets: {},
     latestDeployments: [],
+    ssoProtection: {
+      deploymentType: name.startsWith('locked-') ? 'all' : 'all_except_custom_domains',
+    },
+    passwordProtection: null,
+    trustedIps: null,
   };
 }
 function reset() {
@@ -84,9 +89,9 @@ function advance(deployment) {
     const project = projects.get(deployment.projectId);
     const name = project?.name ?? deployment.name;
     deployment.alias = [
-      ...(name.endsWith('-test') ? [`${name}.example.com`] : []),
-      `${name}.vercel.app`,
       `${name}-${scope}.vercel.app`,
+      `${name}.vercel.app`,
+      ...(name.endsWith('-test') ? [`${name}.example.com`] : []),
     ];
     deployment.aliasAssigned = true;
     if (project) {
@@ -199,6 +204,28 @@ async function dispatch(request, url) {
     if (!deployment) return error(404, 'not_found', 'Deployment not found');
     advance(deployment);
     return json(200, deploymentView(deployment));
+  }
+  match = /^\/v9\/projects\/([^/]+)\/domains$/.exec(path);
+  if (match && method === 'GET') {
+    const project = findProject(decodeURIComponent(match[1]));
+    if (!project) return error(404, 'not_found', 'Project not found.');
+    const domains = project.alias
+      .map((entry) => entry.domain)
+      .filter((domain) => domain !== `${project.name}-${scope}.vercel.app`)
+      .map((domain) => ({
+        name: domain,
+        apexName: domain.split('.').slice(-2).join('.'),
+        projectId: project.id,
+        verified: true,
+        redirect: null,
+        gitBranch: null,
+        customEnvironmentId: null,
+        createdAt: project.createdAt,
+      }));
+    return json(200, {
+      domains,
+      pagination: { count: domains.length, next: null, prev: null },
+    });
   }
   match = /^\/v9\/projects\/([^/]+)$/.exec(path);
   if (match) {
