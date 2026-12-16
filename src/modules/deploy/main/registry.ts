@@ -75,6 +75,16 @@ export function siteByRef(provider: SiteProvider, projectRef: string): DeployedS
   return row ? site(row) : null;
 }
 
+export function sitesByName(provider: SiteProvider, name: string): DeployedSite[] {
+  return (
+    database()
+      .prepare(
+        `SELECT ${columns} FROM deployed_sites WHERE provider=? AND name=? ORDER BY updated_at DESC, id`,
+      )
+      .all(provider, name) as Row[]
+  ).map(site);
+}
+
 export interface Deployment {
   siteId?: string;
   provider: SiteProvider;

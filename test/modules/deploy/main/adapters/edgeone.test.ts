@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { edgeone, edgeoneChina } from '../../../../../src/modules/deploy/main/adapters/edgeone';
+import {
+  edgeone,
+  edgeoneChina,
+  edgeonePreviewLink,
+} from '../../../../../src/modules/deploy/main/adapters/edgeone';
 import { context, fakePlatform, file, jsonBody, type Call } from '../fake-platform';
 
 const china = 'https://pages-api.cloud.tencent.com/v1';
@@ -70,10 +74,7 @@ describe('deploy', () => {
               ProjectId: 'pages-1',
               Name: 'my-site',
               PresetDomain: 'my-site-abc.edgeone.cool',
-              CustomDomains: [
-                { Domain: 'pending.example.test', Status: 'Process' },
-                { Domain: 'www.example.test', Status: 'Pass' },
-              ],
+              CustomDomains: [{ Domain: 'pending.example.test', Status: 'Process' }],
               Area: 'mainland',
             },
           ],
@@ -96,10 +97,19 @@ describe('deploy', () => {
       projectRef: 'pages-1',
       name: 'my-site',
       url: 'https://my-site-abc.edgeone.cool',
-      customDomain: 'www.example.test',
+      customDomain: null,
       deployId: 'dep-1',
       previewUrl: 'https://my-site-abc.edgeone.cool?eo_token=tok%2B%2F%3D&eo_time=1765890000',
+      previewExpiresAt: expect.any(String),
+      access: {
+        kind: 'preview',
+        checked: false,
+        note: expect.stringContaining('预览链接约 3 小时后失效'),
+      },
     });
+    const expires = Date.parse(result.previewExpiresAt!) - Date.now();
+    expect(expires).toBeGreaterThan(2.9 * 3600_000);
+    expect(expires).toBeLessThanOrEqual(3 * 3600_000);
     expect(edge.platform.pending()).toEqual([]);
     const calls = edge.platform.calls;
     expect(calls[0]!.headers.authorization).toBe('Bearer fake-edgeone-token');
@@ -157,6 +167,82 @@ describe('deploy', () => {
       url: 'https://kept.edgeone.app',
       customDomain: null,
       deployId: 'dep-2',
+      access: { kind: 'public', checked: false, note: 'EdgeOne 的默认域名可以直接打开。' },
+    });
+  });
+
+  async function chinaDeploy(project: Record<string, unknown>) {
+    const edge = gateway(china).step(
+      'DescribePagesCosTempToken',
+      reply({
+        Bucket: 'b',
+        Region: 'ap-guangzhou',
+        TargetPath: 'p',
+        Credentials: { TmpSecretId: 'FAKE', TmpSecretKey: 'fake', Token: 'fake' },
+      }),
+    );
+    edge.platform.on('PUT', /myqcloud\.com\/p\/index\.html$/, {});
+    edge
+      .step('CreatePagesDeployment', reply({ DeploymentId: 'dep-4' }))
+      .step(
+        'DescribePagesDeployments',
+        reply({ Deployments: [{ DeploymentId: 'dep-4', Status: 'Success' }] }),
+      )
+      .step(
+        'DescribePagesProjects',
+        reply({
+          Projects: [
+            { ProjectId: 'pages-4', Name: 'site', PresetDomain: 'site-x.edgeone.run', ...project },
+          ],
+        }),
+      );
+    const result = await edgeoneChina.deploy(
+      credential,
+      { name: 'site', files: [file('index.html', 'x')], spa: false, projectRef: 'pages-4' },
+      context(),
+    );
+    expect(edge.platform.pending()).toEqual([]);
+    return result;
+  }
+
+  it('saves a bound custom domain on 中国站 instead of a preset domain that needs a preview link', async () => {
+    const result = await chinaDeploy({
+      Area: 'global',
+      CustomDomains: [{ Domain: 'www.example.test', Status: 'Pass' }],
+    });
+    expect(result).toEqual({
+      projectRef: 'pages-4',
+      name: 'site',
+      url: 'https://www.example.test',
+      customDomain: 'www.example.test',
+      deployId: 'dep-4',
+      access: { kind: 'public', checked: false, note: '通过已绑定的自定义域名访问。' },
+    });
+  });
+
+  it('says a zone without mainland China opens everywhere except from mainland networks', async () => {
+    const result = await chinaDeploy({ Area: 'overseas' });
+    expect(result).toMatchObject({
+      url: 'https://site-x.edgeone.run',
+      access: { kind: 'regional', note: expect.stringContaining('中国大陆网络下打开会返回 401') },
+    });
+    expect(result.previewUrl).toBeUndefined();
+  });
+
+  it('signs a fresh preview link on request for a site that only opens with one', async () => {
+    gateway(china).step(
+      'DescribePagesEncipherToken',
+      reply({ Token: 't/1', Timestamp: 1765890100 }),
+    );
+    const link = await edgeonePreviewLink(
+      'china',
+      credential,
+      'site-x.edgeone.run',
+      new AbortController().signal,
+    );
+    expect(link).toEqual({
+      url: 'https://site-x.edgeone.run?eo_token=t%2F1&eo_time=1765890100',
+      expiresAt: expect.any(String),
     });
   });
 

@@ -13,11 +13,12 @@ import {
   type SensitiveFinding,
   type SiteProvider,
 } from '../contract';
+import { siteAccessAfterDeploy } from './access';
 import { adapterFor } from './adapters';
 import { vercelSpaConfig } from './adapters/vercel';
 import { credentialFor, resolveProvider, type Credential } from './credentials';
 import { DeployError, failureOutcome, localFailure } from './errors';
-import { getSite, recordDeployment } from './registry';
+import { getSite, recordDeployment, sitesByName } from './registry';
 import { scanFiles } from './sensitive-scan';
 import {
   collectSite,
@@ -116,13 +117,48 @@ export async function prepareDeploy(
     );
   progress('扫描敏感内容');
   const findings = await scanFiles(bundle.files);
-  if (!existing && (await adapterFor(provider).exists(credential as never, name, signal)))
-    throw localFailure(
-      'validate',
-      `${providerNames[provider]} 账号里已有名为 ${name} 的项目，它没有登记为本机发布的网站。为避免覆盖，请换一个 projectName；如果要更新本机登记的网站，请传 siteId。`,
-      provider,
-    );
+  if (!existing) {
+    const registered = sitesByName(provider, name)[0];
+    if (registered)
+      throw localFailure(
+        'validate',
+        `本机已登记过 ${providerNames[provider]} 上的网站 ${name}（${registered.url}，siteId ${registered.id}）。要更新它，请传这个 siteId；要另建网站，请换一个 projectName。`,
+        provider,
+      );
+    if (await adapterFor(provider).exists(credential as never, name, signal))
+      throw localFailure(
+        'validate',
+        `${providerNames[provider]} 账号里已有名为 ${name} 的项目，但本机没有它的发布记录（可能是在平台上或别的电脑上建的）。为避免覆盖，请换一个 projectName。`,
+        provider,
+      );
+  }
   return { provider, name, existing, bundle, files, findings, notices, spa, credential };
+}
+
+const checkAfter = '发布完会实际打开一次确认。';
+
+/** Who will be able to open the site, as far as is known before publishing. */
+export function expectedAccess({ provider, existing, credential }: PreparedDeploy) {
+  const last = existing?.lastState.access;
+  if (last) return `上次发布后：${last.note}`;
+  const area = (credential as { area?: string }).area;
+  switch (provider) {
+    case 'cloudflare':
+      return `任何人都能通过网址打开，${checkAfter}`;
+    case 'netlify':
+      return `Netlify 新项目可能默认是私有的（2026 年 7 月 28 日以后新建的团队默认如此），那样只有登录 Netlify 的团队成员能打开。${checkAfter}`;
+    case 'vercel':
+      return `保存的是 Vercel 的正式地址，默认任何人都能打开；每次部署的单独地址要登录 Vercel 才能打开。${checkAfter}`;
+    case 'edgeone-china':
+      if (existing?.customDomain) return `通过已绑定的自定义域名 ${existing.customDomain} 访问。`;
+      if (area === 'overseas')
+        return '中国大陆以外的网络可以直接打开；在中国大陆网络下打开会返回 401。';
+      return 'EdgeOne 中国站的默认域名只能用预览链接打开，预览链接约 3 小时后失效；要长期公开访问，需要绑定已备案的自定义域名。';
+    case 'edgeone':
+      if (area === 'overseas')
+        return '中国大陆以外的网络可以直接打开；在中国大陆网络下打开会返回 401。';
+      return `EdgeOne 的默认域名可以直接打开，${checkAfter}`;
+  }
 }
 
 export function confirmationFields(prepared: PreparedDeploy) {
@@ -156,7 +192,7 @@ export function confirmationFields(prepared: PreparedDeploy) {
           },
         ]
       : []),
-    { label: '公开范围', value: '发布后任何人都能通过网址访问这些文件。' },
+    { label: '公开范围', value: expectedAccess(prepared) },
     ...notices.map((notice) => ({ label: '提示', value: notice })),
   ];
 }
@@ -168,6 +204,7 @@ export async function runDeploy(
     projectId: string | null;
     signal: AbortSignal;
     progress(stage: string): void;
+    pollMs?: number;
   },
 ) {
   const signal = AbortSignal.any([context.signal, AbortSignal.timeout(RUN_TIMEOUT_MS)]);
@@ -181,7 +218,15 @@ export async function runDeploy(
       spa: prepared.spa,
       projectRef: existing?.projectRef ?? null,
     },
-    { signal, progress: context.progress },
+    { signal, progress: context.progress, pollMs: context.pollMs },
+  );
+  context.progress('检查访客能否打开');
+  const access = await siteAccessAfterDeploy(
+    provider,
+    result.url,
+    result.access,
+    signal,
+    context.pollMs,
   );
   const site = recordDeployment({
     ...(existing && { siteId: existing.id }),
@@ -202,10 +247,16 @@ export async function runDeploy(
       findings: prepared.findings,
       spa: prepared.spa,
       deployedAt: new Date().toISOString(),
+      access,
+      ...(result.deploymentUrl && { deploymentUrl: result.deploymentUrl }),
     },
   });
   context.progress('已发布');
-  return { site, previewUrl: result.previewUrl };
+  return {
+    site,
+    previewUrl: result.previewUrl,
+    previewExpiresAt: result.previewExpiresAt,
+  };
 }
 
 export const siteDeployer: SiteDeployer = {
@@ -224,7 +275,8 @@ export const siteDeployer: SiteDeployer = {
       findings: prepared.findings,
       async run(runContext) {
         try {
-          const { site, previewUrl } = await runDeploy(prepared, runContext);
+          const { site, previewUrl, previewExpiresAt } = await runDeploy(prepared, runContext);
+          const { access, deploymentUrl } = site.lastState;
           return {
             ok: true,
             siteId: site.id,
@@ -232,7 +284,9 @@ export const siteDeployer: SiteDeployer = {
             name: site.name,
             url: site.url,
             customDomain: site.customDomain ? `https://${site.customDomain}` : null,
-            ...(previewUrl && { previewUrl }),
+            ...(access && { access: { kind: access.kind, note: access.note } }),
+            ...(previewUrl && { previewUrl, previewExpiresAt }),
+            ...(deploymentUrl && { deploymentUrl }),
             mode: prepared.existing ? 'updated' : 'created',
             fileCount: site.lastState.fileCount,
             totalBytes: site.lastState.totalBytes,

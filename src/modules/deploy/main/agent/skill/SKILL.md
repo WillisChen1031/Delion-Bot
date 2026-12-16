@@ -5,7 +5,7 @@ description: Publish a static website (a single HTML page or a front-end build o
 
 # Deploy a static website
 
-Publishing makes every uploaded file public on the internet. Delion Bot does not host sites; it uploads to the platform account the user configured in Settings › 网站发布.
+Publishing puts every uploaded file on a platform where it is meant to be public on the internet. Whether visitors can really open the address depends on the user's platform account, so the tool opens it once without logging in and returns `access`. Delion Bot does not host sites; it uploads to the platform account the user configured in Settings › 网站发布.
 
 ## 1. Check what exists
 
@@ -28,14 +28,25 @@ Run the `delion` command `site_list`. It returns the websites published from thi
 
 Show the user the matching entries from `site_list` and ask them to choose: create a new site, or update one of the registered sites. Do not decide for them. Tell them the site will be public.
 
-- New site: pick a short `projectName` (lowercase letters, digits, hyphens). Omit `siteId`. If the platform already has a project with that name, the tool refuses rather than overwrite it; choose another name.
+- New site: pick a short `projectName` (lowercase letters, digits, hyphens). Omit `siteId`.
+  - If this computer already registered a site with that name, the tool refuses and returns its `siteId`. Ask the user whether to update that site (call again with the `siteId`) or use another name.
+  - If the platform has a project with that name that this computer did not publish, the tool refuses rather than overwrite it. Agree on another name with the user.
+  - Never delete a live site, or suggest deleting one, just to free a name.
 - Update: pass that site's `siteId`. The platform and name stay the same.
 
 ## 4. Publish
 
 Call `site_deploy` with `path`, `projectName`, and `provider` when the user picked a platform. EdgeOne has two separate entries with their own tokens: `edgeone` is the international site (edgeone.ai) and `edgeone-china` is the China site (cloud.tencent.com). The app shows the user a confirmation with the file count, total size, platform and whether an existing site is overwritten.
 
-Report the `url` and, when present, `customDomain`. Default `workers.dev`, `netlify.app` and `vercel.app` addresses are often unreachable from mainland China; a custom domain bound on the platform works better. For EdgeOne, `previewUrl` is a temporary link; long-term access needs a custom domain.
+Report the `url` (the address visitors should use) and, when present, `customDomain`. Then tell the user `access.note` in plain words. Never say the site is public unless `access.kind` is `public`.
+
+- `public`: an anonymous visit opened it, or the platform settings leave it open.
+- `restricted`: visitors get a login page or 401. The note names the platform setting to change; the user changes it on the platform themselves.
+- `preview` (EdgeOne 中国站): `url` only opens through `previewUrl`, which stops working at `previewExpiresAt` (about 3 hours). Give the user `previewUrl` and when it expires, and say the 网站 page has 打开预览链接 and 复制预览链接 for a fresh one. Lasting public access needs a custom domain with ICP filing (备案) bound in EdgeOne.
+- `regional`: networks outside mainland China can open it; mainland networks get 401.
+- `unchecked`: this computer could not open it, so nobody knows yet.
+
+`deploymentUrl` (Vercel) is this deployment's own address and normally needs a Vercel login; never give it as the site's address. Default `workers.dev`, `netlify.app` and `vercel.app` addresses are often unreachable from mainland China; a custom domain bound on the platform works better.
 
 On failure, pass the platform's `message` to the user as returned. Retry only when `retryable` is true, and wait before retrying a rate limit.
 

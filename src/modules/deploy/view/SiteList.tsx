@@ -19,7 +19,7 @@ import { EmptyState } from '../../../ui/EmptyState';
 import { formatBytes } from '../../../ui/format-bytes';
 import { StatusPill } from '../../../ui/StatusPill';
 import { showToast } from '../../../ui/Toast';
-import { providerNames, type DeployedSite } from '../contract';
+import { providerNames, type DeployedSite, type SiteAccess } from '../contract';
 import { deployClient, sitesKey, useCredentialStatus, useSites } from './client';
 
 const dateFormat = new Intl.DateTimeFormat('zh-CN', {
@@ -42,12 +42,48 @@ function domainUrl(domain: string) {
   return /^https?:\/\//.test(domain) ? domain : `https://${domain}`;
 }
 
+const timeFormat = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit' });
+
+const accessPill: Record<
+  SiteAccess['kind'],
+  { label: string; tone: 'green' | 'orange' | 'neutral' }
+> = {
+  public: { label: '任何人可打开', tone: 'green' },
+  restricted: { label: '访客打不开', tone: 'orange' },
+  preview: { label: '只能用预览链接', tone: 'orange' },
+  regional: { label: '中国大陆打不开', tone: 'orange' },
+  unchecked: { label: '未确认能否打开', tone: 'neutral' },
+};
+
+const isPreview = (site: DeployedSite) => site.lastState.access?.kind === 'preview';
+
+function expiry(expiresAt: string | null) {
+  return expiresAt ? `约 3 小时内有效，到 ${timeFormat.format(new Date(expiresAt))} 失效` : '';
+}
+
 async function copyLink(site: DeployedSite) {
   try {
-    await deployClient.copyLink(site.id);
-    showToast({ variant: 'success', title: '已复制链接', description: site.url });
-  } catch {
-    showToast({ variant: 'error', title: '复制失败', description: `请手动复制：${site.url}` });
+    const link = await deployClient.copyLink(site.id);
+    showToast(
+      link.expiresAt
+        ? { variant: 'success', title: '已复制预览链接', description: expiry(link.expiresAt) }
+        : { variant: 'success', title: '已复制链接', description: link.url },
+    );
+  } catch (error) {
+    showToast({
+      variant: 'error',
+      title: '复制失败',
+      description: isPreview(site) ? errorMessage(error) : `请手动复制：${site.url}`,
+    });
+  }
+}
+
+async function openPreview(site: DeployedSite) {
+  try {
+    const link = await deployClient.openPreview(site.id);
+    showToast({ variant: 'success', title: '已打开预览链接', description: expiry(link.expiresAt) });
+  } catch (error) {
+    showToast({ variant: 'error', title: '没能打开预览链接', description: errorMessage(error) });
   }
 }
 
@@ -140,6 +176,8 @@ function SiteRow({
 }) {
   const state = site.lastState;
   const size = formatBytes(state.totalBytes);
+  const access = state.access;
+  const preview = isPreview(site);
   return (
     <Card className="grid min-w-0 gap-3 shadow-hairline" variant="surface">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -150,6 +188,11 @@ function SiteRow({
         <StatusPill size="sm" tone="green">
           已发布
         </StatusPill>
+        {access && (
+          <StatusPill size="sm" tone={accessPill[access.kind].tone}>
+            {accessPill[access.kind].label}
+          </StatusPill>
+        )}
         {state.findings.length > 0 && (
           <StatusPill size="sm" tone="orange">
             发布时含疑似敏感内容
@@ -159,15 +202,25 @@ function SiteRow({
       <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-ui-callout">
         <dt className="text-ink-2">网址</dt>
         <dd className="min-w-0 truncate">
-          <a
-            className="text-accent-ink underline-offset-4 hover:underline"
-            href={site.url}
-            rel="noreferrer"
-            target="_blank"
-          >
-            {hostOf(site.url)}
-          </a>
+          {preview ? (
+            <span className="text-ink">{hostOf(site.url)}</span>
+          ) : (
+            <a
+              className="text-accent-ink underline-offset-4 hover:underline"
+              href={site.url}
+              rel="noreferrer"
+              target="_blank"
+            >
+              {hostOf(site.url)}
+            </a>
+          )}
         </dd>
+        {access && (
+          <>
+            <dt className="text-ink-2">谁能打开</dt>
+            <dd className="min-w-0 text-ink-2">{access.note}</dd>
+          </>
+        )}
         <dt className="text-ink-2">自定义域名</dt>
         <dd className="min-w-0 truncate">
           {site.customDomain ? (
@@ -194,8 +247,13 @@ function SiteRow({
         </dd>
       </dl>
       <div className="flex flex-wrap gap-2">
+        {preview && (
+          <Button onClick={() => void openPreview(site)} size="sm" variant="secondary">
+            打开预览链接
+          </Button>
+        )}
         <Button onClick={() => void copyLink(site)} size="sm" variant="secondary">
-          复制链接
+          {preview ? '复制预览链接' : '复制链接'}
         </Button>
         <Button onClick={onUpdate} size="sm" variant="secondary">
           更新
@@ -245,8 +303,7 @@ function RedeployDialog({
           <DialogClose aria-label="关闭" disabled={redeploy.isPending} />
         </DialogHeader>
         <DialogDescription>
-          用目录当前的内容覆盖 {providerNames[site.provider]}{' '}
-          上的这个网站。更新后任何人都能访问新内容。
+          用目录当前的内容覆盖 {providerNames[site.provider]} 上的这个网站。
         </DialogDescription>
         {missing && (
           <ErrorText className="mt-3">
@@ -288,7 +345,7 @@ function RedeployDialog({
               </>
             )}
             <dt className="text-ink-2">公开范围</dt>
-            <dd>互联网上任何人</dd>
+            <dd>{plan.access}</dd>
           </dl>
         )}
         {plan && plan.notices.length > 0 && (

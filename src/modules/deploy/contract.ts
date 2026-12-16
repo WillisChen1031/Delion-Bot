@@ -23,6 +23,23 @@ export const edgeoneAreas = ['global', 'overseas', 'mainland'] as const;
 
 const finding = z.object({ path: z.string(), rule: z.string() });
 
+export const siteAccessKinds = [
+  'public',
+  'restricted',
+  'preview',
+  'regional',
+  'unchecked',
+] as const;
+
+export const siteAccess = z.object({
+  kind: z.enum(siteAccessKinds),
+  note: z.string(),
+  checked: z.boolean(),
+  checkedAt: z.iso.datetime(),
+});
+
+export type SiteAccess = z.infer<typeof siteAccess>;
+
 export const siteStateSchema = z.object({
   status: z.literal('ready'),
   deployId: z.string().nullable(),
@@ -32,6 +49,8 @@ export const siteStateSchema = z.object({
   findings: z.array(finding),
   spa: z.boolean(),
   deployedAt: z.iso.datetime(),
+  access: siteAccess.optional(),
+  deploymentUrl: z.string().optional(),
 });
 
 export const siteSchema = z.object({
@@ -94,10 +113,15 @@ const preview = z.object({
   totalBytes: z.number(),
   ignored: z.array(z.string()),
   findings: z.array(finding),
+  access: z.string(),
   notices: z.array(z.string()),
 });
 
 export type RedeployPreview = z.infer<typeof preview>;
+
+const link = z.object({ url: z.string(), expiresAt: z.iso.datetime().nullable() });
+
+export type SiteLink = z.infer<typeof link>;
 
 export const deployContract = defineContract(
   'deploy',
@@ -109,7 +133,8 @@ export const deployContract = defineContract(
     },
     preview: { input: z.uuid(), output: preview },
     redeploy: { input: z.uuid(), output: siteSchema },
-    copyLink: { input: z.uuid(), output: z.undefined() },
+    copyLink: { input: z.uuid(), output: link },
+    openPreview: { input: z.uuid(), output: link },
     credentials: { input: z.undefined(), output: credentialStatus },
     saveCredential: { input: credentialInput, output: credentialStatus },
     removeCredential: { input: siteProvider, output: credentialStatus },

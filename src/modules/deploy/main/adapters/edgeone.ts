@@ -1,4 +1,5 @@
 import { providerNames } from '../../contract';
+import type { AccessHint } from '../access';
 import type { Credential } from '../credentials';
 import { DeployError, localFailure } from '../errors';
 import { json, send, wait, type Endpoint, type ErrorReader } from '../http';
@@ -98,6 +99,73 @@ async function findProject(
       (project) => (filter === 'Name' ? project.Name : project.ProjectId) === value,
     ) ?? null
   );
+}
+
+/** EdgeOne says a preview link stays valid for 3 hours, then the plain domain answers 401. */
+export const PREVIEW_LINK_MS = 3 * 60 * 60_000;
+
+/** Signs a fresh preview link for a preset domain that only opens with one. */
+export async function edgeonePreviewLink(
+  site: Site,
+  credential: EdgeOne,
+  host: string,
+  signal: AbortSignal,
+) {
+  const signed = await call<{ Token?: string; Timestamp?: number }>(
+    site,
+    credential,
+    'preview',
+    'DescribePagesEncipherToken',
+    { Text: host },
+    signal,
+  );
+  if (!signed.Token || !signed.Timestamp)
+    throw localFailure('preview', 'EdgeOne 没有返回预览链接的签名。', providers[site]);
+  return {
+    url: `https://${host}?eo_token=${encodeURIComponent(signed.Token)}&eo_time=${signed.Timestamp}`,
+    expiresAt: new Date(Date.now() + PREVIEW_LINK_MS).toISOString(),
+  };
+}
+
+/**
+ * Who can open the default domain, from EdgeOne's domain rules:
+ * https://edgeone.cloud.tencent.com/pages/document/162936836982489088
+ * Mainland and global-with-mainland zones need a signed preview link; the zone without
+ * mainland opens directly except from mainland networks. A bound custom domain opens directly.
+ */
+function presetAccess(site: Site, project: Project | null, custom: string | null) {
+  const direct = project?.IsTld === 1 || project?.Area === 'overseas' || site === 'global';
+  if (!direct && custom)
+    return {
+      mode: 'custom' as const,
+      hint: { kind: 'public', checked: false, note: '通过已绑定的自定义域名访问。' } as AccessHint,
+    };
+  if (!direct)
+    return {
+      mode: 'preview' as const,
+      hint: {
+        kind: 'preview',
+        checked: false,
+        note: `${providerNames[providers[site]]}的默认域名不能直接打开（会返回 401），只能用预览链接访问，预览链接约 3 小时后失效。要长期公开访问，需要在 EdgeOne 控制台给项目绑定已备案的自定义域名。`,
+      } as AccessHint,
+    };
+  if (project?.Area === 'overseas' && project.IsTld !== 1)
+    return {
+      mode: 'direct' as const,
+      hint: {
+        kind: 'regional',
+        checked: false,
+        note: '中国大陆以外的网络可以直接打开；在中国大陆网络下打开会返回 401。要让中国大陆访客也能打开，需要用含中国大陆的加速区域，并绑定已备案的自定义域名。',
+      } as AccessHint,
+    };
+  return {
+    mode: 'direct' as const,
+    hint: {
+      kind: 'public',
+      checked: false,
+      note: 'EdgeOne 的默认域名可以直接打开。',
+    } as AccessHint,
+  };
 }
 
 interface CosToken {
@@ -241,27 +309,20 @@ const edgeoneAdapter = (site: Site): Adapter<EdgeOne> => ({
     const custom =
       project?.CustomDomains?.find((domain) => domain.Status === 'Pass')?.Domain ?? null;
     const preset = project?.PresetDomain ?? null;
-    const direct = project?.IsTld === 1 || project?.Area === 'overseas' || site === 'global';
-    let previewUrl: string | undefined;
-    if (preset && !direct) {
-      const signed = await call<{ Token?: string; Timestamp?: number }>(
-        site,
-        credential,
-        'preview',
-        'DescribePagesEncipherToken',
-        { Text: preset },
-        signal,
-      ).catch(() => null);
-      if (signed?.Token && signed.Timestamp)
-        previewUrl = `https://${preset}?eo_token=${encodeURIComponent(signed.Token)}&eo_time=${signed.Timestamp}`;
-    }
+    const { mode, hint } = presetAccess(site, project, custom);
+    const preview =
+      preset && mode === 'preview'
+        ? await edgeonePreviewLink(site, credential, preset, signal).catch(() => null)
+        : null;
+    const address = mode === 'custom' ? custom : (preset ?? custom);
     return {
       projectRef: projectId,
       name: project?.Name ?? request.name,
-      url: preset ? `https://${preset}` : custom ? `https://${custom}` : '',
+      url: address ? `https://${address}` : '',
       customDomain: custom,
       deployId: deploymentId,
-      ...(previewUrl && { previewUrl }),
+      access: hint,
+      ...(preview && { previewUrl: preview.url, previewExpiresAt: preview.expiresAt }),
     };
   },
 

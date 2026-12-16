@@ -17,7 +17,7 @@ import { siteDeployer } from '../../../../src/modules/deploy/main/deploy';
 import { findSite, listSites } from '../../../../src/modules/deploy/main/registry';
 import { removeSite } from '../../../../src/modules/deploy/main/remove';
 import { provideTestHostPorts } from '../../../core/host-mock';
-import { fakePlatform, jsonBody, memoryDatabase } from './fake-platform';
+import { fakePlatform, jsonBody, memoryDatabase, type Call } from './fake-platform';
 
 const api = 'https://api.vercel.com';
 const fakeToken = ['ghp', '_', 'FAKE0'.repeat(7), 'X'].join('');
@@ -66,6 +66,11 @@ async function outcome(input: Record<string, unknown>): Promise<SiteDeployOutcom
   return prepared.outcome;
 }
 
+const deployCall = (calls: Call[]) =>
+  calls.findLast(
+    (call) => call.method === 'POST' && call.url.startsWith(`${api}/v13/deployments`),
+  )!;
+
 const ready = (alias: string[] = ['my-site.vercel.app']) => ({
   id: 'dpl_1',
   url: 'my-site-abc.vercel.app',
@@ -81,7 +86,16 @@ describe('a new site', () => {
       .on('POST', `${api}/v2/files`, {})
       .on('POST', `${api}/v2/files`, {})
       .on('POST', `${api}/v2/files`, {})
-      .on('POST', `${api}/v13/deployments`, ready());
+      .on(
+        'POST',
+        `${api}/v13/deployments`,
+        ready(['my-site-team.vercel.app', 'my-site.vercel.app']),
+      )
+      .on('GET', `${api}/v9/projects/prj_1/domains?production=true&redirects=false`, {
+        domains: [{ name: 'my-site.vercel.app', verified: true }],
+      })
+      .on('GET', `${api}/v9/projects/prj_1`, { id: 'prj_1', ssoProtection: null })
+      .on('GET', 'https://my-site.vercel.app/', () => new Response('<h1>hi</h1>'));
 
     const prepared = await plan({ spa: true });
 
@@ -95,7 +109,7 @@ describe('a new site', () => {
       单页应用: '未知路径返回 index.html',
       已忽略: '.env',
       疑似敏感内容: 'app.js（github-pat）',
-      公开范围: '发布后任何人都能通过网址访问这些文件。',
+      公开范围: expect.stringContaining('保存的是 Vercel 的正式地址'),
     });
     expect(
       prepared.fields.filter((field) => field.label === '提示').map((field) => field.value),
@@ -111,12 +125,17 @@ describe('a new site', () => {
       provider: 'vercel',
       name: 'my-site',
       url: 'https://my-site.vercel.app',
+      access: { kind: 'public', note: '已用未登录的方式打开过这个网址，任何人都能访问。' },
+      deploymentUrl: 'https://my-site-abc.vercel.app',
       mode: 'created',
       fileCount: 3,
       ignored: ['.env'],
       sensitiveFindings: [{ path: 'app.js', rule: 'github-pat' }],
     });
-    const files = (jsonBody(platform.calls.at(-1)!).files as { file: string }[]).map(
+    expect(platform.pending()).toEqual([]);
+    const probe = platform.calls.find((call) => call.url === 'https://my-site.vercel.app/')!;
+    expect(probe.headers.authorization).toBeUndefined();
+    const files = (jsonBody(deployCall(platform.calls)).files as { file: string }[]).map(
       (entry) => entry.file,
     );
     expect(files).toEqual(['app.js', 'index.html', 'vercel.json']);
@@ -128,7 +147,13 @@ describe('a new site', () => {
       workspaceDir: join(workspace, 'dist'),
       sessionId: 'session-1',
       projectId: 'project-1',
-      lastState: { fileCount: 3, spa: true, findings: [{ path: 'app.js', rule: 'github-pat' }] },
+      lastState: {
+        fileCount: 3,
+        spa: true,
+        findings: [{ path: 'app.js', rule: 'github-pat' }],
+        access: { kind: 'public', checked: true },
+        deploymentUrl: 'https://my-site-abc.vercel.app',
+      },
     });
   });
 
@@ -139,7 +164,29 @@ describe('a new site', () => {
       ok: false,
       error: { provider: 'vercel', stage: 'validate', retryable: false },
     });
-    expect(JSON.stringify(result)).toContain('没有登记为本机发布的网站');
+    expect(JSON.stringify(result)).toContain('本机没有它的发布记录');
+    expect(JSON.stringify(result)).not.toContain('请传 siteId');
+  });
+
+  it('points at the registered site instead of the platform when the name is already registered here', async () => {
+    fakePlatform()
+      .on('GET', `${api}/v9/projects/my-site`, notFound)
+      .on('POST', `${api}/v2/files`, {})
+      .on('POST', `${api}/v2/files`, {})
+      .on('POST', `${api}/v13/deployments`, ready());
+    await (await plan({})).run(context);
+    const [site] = listSites();
+    const fetch = vi.mocked(hostPorts().network.fetch);
+    fetch.mockClear();
+
+    const result = await outcome({});
+
+    expect(result).toMatchObject({ ok: false, error: { stage: 'validate', retryable: false } });
+    const text = JSON.stringify(result);
+    expect(text).toContain(`siteId ${site!.id}`);
+    expect(text).toContain('要更新它，请传这个 siteId');
+    expect(text).not.toContain('本机没有');
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it('keeps the registry unchanged when the platform fails', async () => {
@@ -201,6 +248,9 @@ describe('an update', () => {
     expect(prepared.fields.find((field) => field.label === '操作')?.value).toBe(
       '覆盖已登记的站点 my-site（https://my-site.vercel.app）',
     );
+    expect(prepared.fields.find((field) => field.label === '公开范围')?.value).toMatch(
+      /^上次发布后：这台电脑没能打开这个网址/,
+    );
     const result = await prepared.run(context);
 
     expect(result).toMatchObject({
@@ -209,7 +259,10 @@ describe('an update', () => {
       mode: 'updated',
       customDomain: 'https://www.example.test',
     });
-    expect(jsonBody(platform.calls.at(-1)!)).toMatchObject({ name: 'my-site', project: 'prj_1' });
+    expect(jsonBody(deployCall(platform.calls))).toMatchObject({
+      name: 'my-site',
+      project: 'prj_1',
+    });
     expect(listSites()).toHaveLength(1);
     expect(findSite(site.id)?.customDomain).toBe('www.example.test');
   });

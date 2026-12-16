@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { AccessHint } from '../access';
 import type { Credential } from '../credentials';
 import { DeployError } from '../errors';
 import { json, send, wait, type Endpoint, type ErrorReader } from '../http';
@@ -34,8 +35,82 @@ interface Deployment {
   readyState: string;
   projectId?: string;
   alias?: string[];
+  aliasAssigned?: boolean | number | null;
   errorCode?: string;
   errorMessage?: string;
+}
+
+interface ProjectDomain {
+  name: string;
+  verified?: boolean;
+  redirect?: string | null;
+  gitBranch?: string | null;
+  customEnvironmentId?: string | null;
+}
+
+interface Protection {
+  deploymentType?: string;
+}
+
+interface ProjectSettings {
+  ssoProtection?: Protection | null;
+  passwordProtection?: Protection | null;
+  trustedIps?: Protection | null;
+}
+
+const ownDomain = (name: string) => name.endsWith('.vercel.app');
+
+/** The domains visitors use for production, as Vercel lists them for the project. */
+async function productionDomains(
+  credential: Vercel,
+  projectRef: string,
+  signal: AbortSignal,
+  pollMs: number,
+) {
+  for (let attempt = 0; ; attempt++) {
+    const result = await json<{ domains?: ProjectDomain[] }>(
+      endpoint('domains', signal),
+      url(
+        credential,
+        `/v9/projects/${encodeURIComponent(projectRef)}/domains?production=true&redirects=false`,
+      ),
+      { headers: auth(credential) },
+      readVercelError,
+    );
+    const domains = (result?.domains ?? []).filter(
+      (domain) =>
+        domain.verified !== false &&
+        !domain.redirect &&
+        !domain.gitBranch &&
+        !domain.customEnvironmentId,
+    );
+    if (domains.length || attempt >= 2) return domains;
+    await wait(pollMs, signal);
+  }
+}
+
+/**
+ * Standard Protection leaves production domains public. Only protection that covers all
+ * deployments (or Trusted IPs on production) keeps visitors out of the production domain.
+ * https://vercel.com/docs/deployment-protection
+ */
+function accessHint(project: ProjectSettings | null): AccessHint | undefined {
+  if (!project) return undefined;
+  const covers = (protection?: Protection | null, also: string[] = []) =>
+    !!protection && ['all', ...also].includes(protection.deploymentType ?? '');
+  if (covers(project.ssoProtection) || covers(project.passwordProtection))
+    return {
+      kind: 'restricted',
+      checked: false,
+      note: 'Vercel 项目的部署保护覆盖了全部部署（All Deployments），正式地址也要登录 Vercel 或输入密码才能打开。要公开，在项目的 Settings › Deployment Protection 改成 Standard Protection。',
+    };
+  if (covers(project.trustedIps, ['production']))
+    return {
+      kind: 'restricted',
+      checked: false,
+      note: 'Vercel 项目开了 Trusted IPs，只有指定 IP 能打开正式地址。',
+    };
+  return { kind: 'public', checked: false, note: '按 Vercel 项目设置，正式地址不需要登录。' };
 }
 
 export const vercelSpaConfig = JSON.stringify({
@@ -135,15 +210,44 @@ export const vercel: Adapter<Vercel> = {
         message: deployment.errorMessage ?? `Vercel readyState: ${deployment.readyState}`,
         retryable: false,
       });
+    for (let tries = 0; deployment.aliasAssigned === false && tries < 10; tries++) {
+      await wait(pollMs, signal);
+      deployment = await json<Deployment>(
+        endpoint('poll', signal),
+        url(credential, `/v13/deployments/${encodeURIComponent(deployment.id)}`),
+        { headers: auth(credential) },
+        readVercelError,
+      );
+    }
+    const projectRef = deployment.projectId ?? request.projectRef ?? request.name;
+    // The per-deployment address (<project>-<hash|scope>.vercel.app) is behind Standard
+    // Protection by default, so the saved address is the project's production domain.
+    const [domains, project] = await Promise.all([
+      productionDomains(credential, projectRef, signal, pollMs).catch(() => []),
+      json<ProjectSettings>(
+        endpoint('lookup', signal),
+        url(credential, `/v9/projects/${encodeURIComponent(projectRef)}`),
+        { headers: auth(credential) },
+        readVercelError,
+      ).catch(() => null),
+    ]);
+    const names = domains.map((domain) => domain.name);
     const aliases = deployment.alias ?? [];
-    const own = aliases.find((alias) => alias.endsWith('.vercel.app'));
-    const custom = aliases.find((alias) => !alias.endsWith('.vercel.app'));
+    const pick = (list: string[]) =>
+      list.find((name) => name === `${request.name}.vercel.app`) ??
+      list.filter(ownDomain).toSorted((a, b) => a.length - b.length)[0];
+    const own = pick(names) ?? pick(aliases);
+    const custom =
+      names.find((name) => !ownDomain(name)) ?? aliases.find((alias) => !ownDomain(alias));
+    const access = accessHint(project);
     return {
-      projectRef: deployment.projectId ?? request.projectRef ?? request.name,
+      projectRef,
       name: request.name,
       url: `https://${own ?? deployment.url}`,
       customDomain: custom ?? null,
       deployId: deployment.id,
+      deploymentUrl: `https://${deployment.url}`,
+      ...(access && { access }),
     };
   },
 

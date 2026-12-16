@@ -1,4 +1,4 @@
-import { clipboard } from 'electron';
+import { clipboard, shell } from 'electron';
 import { defineModule } from '../../app/module';
 import { registerCommandDomain } from '../../core/capabilities/commands';
 import { registerSiteDeployer } from '../../core/capabilities/site-deploy';
@@ -18,8 +18,15 @@ import {
   saveCredential,
   setDefaultProvider,
 } from './main/credentials';
-import { confirmationFields, prepareDeploy, runDeploy, siteDeployer } from './main/deploy';
+import {
+  confirmationFields,
+  expectedAccess,
+  prepareDeploy,
+  runDeploy,
+  siteDeployer,
+} from './main/deploy';
 import { DeployError } from './main/errors';
+import { visitorLink } from './main/links';
 import { getSite, listSites } from './main/registry';
 import { removeSite } from './main/remove';
 import { openTokenPage } from './main/token-pages';
@@ -84,8 +91,9 @@ export const deployModule = defineModule({
           totalBytes: prepared.files.reduce((sum, file) => sum + file.size, 0),
           ignored: prepared.bundle.ignored,
           findings: prepared.findings,
+          access: expectedAccess(prepared),
           notices: confirmationFields(prepared)
-            .filter((field) => field.label === '提示' || field.label === '公开范围')
+            .filter((field) => field.label === '提示')
             .map((field) => field.value),
         };
       } catch (error) {
@@ -107,8 +115,24 @@ export const deployModule = defineModule({
       }
     },
     async copyLink(id) {
-      await clipboard.writeText(getSite(id).url);
-      return undefined;
+      const site = getSite(id);
+      try {
+        const link = await visitorLink(site, AbortSignal.timeout(20_000));
+        await clipboard.writeText(link.url);
+        return link;
+      } catch (error) {
+        throw described(error, site.provider);
+      }
+    },
+    async openPreview(id) {
+      const site = getSite(id);
+      try {
+        const link = await visitorLink(site, AbortSignal.timeout(20_000));
+        await shell.openExternal(link.url);
+        return link;
+      } catch (error) {
+        throw described(error, site.provider);
+      }
     },
     credentials: credentialStatus,
     async saveCredential(input) {

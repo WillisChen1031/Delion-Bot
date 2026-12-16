@@ -1,3 +1,4 @@
+import type { AccessHint } from '../access';
 import type { SiteFile } from '../site-files';
 
 export interface AdapterContext {
@@ -19,7 +20,12 @@ export interface DeployResult {
   url: string;
   customDomain: string | null;
   deployId: string | null;
+  /** A link that opens the site for a limited time when `url` itself does not (EdgeOne). */
   previewUrl?: string;
+  previewExpiresAt?: string;
+  /** This deployment's own address, kept apart from the address visitors should use (Vercel). */
+  deploymentUrl?: string;
+  access?: AccessHint;
 }
 
 export interface Adapter<Credential> {
