@@ -38,7 +38,8 @@ describe('deploy', () => {
         name: 'my-site',
         ssl_url: 'https://www.example.test',
         custom_domain: 'www.example.test',
-      });
+      })
+      .on('GET', 'https://www.example.test/', new Response('<h1>hi</h1>'));
     const run = context();
 
     const result = await netlify.deploy(
@@ -69,6 +70,31 @@ describe('deploy', () => {
     expect(upload.headers.authorization).toBe('Bearer fake-netlify-token');
     expect(Buffer.from(upload.body as Uint8Array).toString()).toBe('notes');
     expect(run.stages).toEqual(['上传文件 1/1', '等待平台发布']);
+  });
+
+  it('keeps the netlify.app address until the custom domain opens', async () => {
+    const platform = fakePlatform()
+      .on('GET', `${api}/sites/site-1`, { id: 'site-1', name: 'my-site' })
+      .on('POST', `${api}/sites/site-1/deploys`, { id: 'dep-3', state: 'ready', required: [] })
+      .on('GET', `${api}/deploys/dep-3`, { id: 'dep-3', state: 'ready', required: [] })
+      .on('GET', `${api}/sites/site-1`, {
+        id: 'site-1',
+        name: 'my-site',
+        custom_domain: 'www.example.test',
+      })
+      .on('GET', 'https://www.example.test/', () => {
+        throw new TypeError('getaddrinfo ENOTFOUND www.example.test');
+      });
+
+    const result = await netlify.deploy(
+      credential,
+      { name: 'my-site', files: [index], spa: false, projectRef: 'site-1' },
+      context(),
+    );
+
+    expect(result.url).toBe('https://my-site.netlify.app');
+    expect(result.customDomain).toBeNull();
+    expect(platform.pending()).toEqual([]);
   });
 
   it('updates an existing site in place and reports a failed deploy verbatim', async () => {

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { hostPorts } from '../../../../core/ports';
+import { probe } from '../access';
 import type { Credential } from '../credentials';
 import { DeployError, localFailure } from '../errors';
 import { json, send, wait, type Endpoint, type ErrorReader } from '../http';
@@ -94,6 +95,12 @@ export function resetNetlifyRateLimit() {
 }
 
 const encodePath = (path: string) => path.split('/').map(encodeURIComponent).join('/');
+
+async function reachable(domain: string | null | undefined, signal: AbortSignal) {
+  if (!domain) return null;
+  const seen = await probe(`https://${domain}/`, signal, { attempts: 1 });
+  return seen.kind === 'unchecked' ? null : domain;
+}
 
 export const netlify: Adapter<Netlify> = {
   async verify(credential, signal) {
@@ -212,7 +219,7 @@ export const netlify: Adapter<Netlify> = {
       projectRef: site.id,
       name: latest.name ?? request.name,
       url: `https://${latest.name ?? site.name}.netlify.app`,
-      customDomain: latest.custom_domain ?? null,
+      customDomain: await reachable(latest.custom_domain, signal),
       deployId: deploy.id,
     };
   },
