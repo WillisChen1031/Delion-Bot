@@ -134,7 +134,8 @@ const settingsSearchItems: Partial<Record<SettingsSectionId, SearchItem[]>> = {
     ['sites-credential-cloudflare', 'Cloudflare', 'API Token', 'Account ID', 'Workers'],
     ['sites-credential-netlify', 'Netlify', 'Token'],
     ['sites-credential-vercel', 'Vercel', 'Token', 'Team ID'],
-    ['sites-credential-edgeone', 'EdgeOne', 'Token', '腾讯云'],
+    ['sites-credential-edgeone', 'EdgeOne 国际站', 'Token', '腾讯云', 'edgeone.ai'],
+    ['sites-credential-edgeone-china', 'EdgeOne 中国站', 'Token', '腾讯云', '国内站'],
   ],
   workspace: [
     ['work-directory', '工作目录', '文件夹', '保存位置', '笔记位置', 'folder'],

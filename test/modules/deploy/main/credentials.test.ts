@@ -27,7 +27,13 @@ describe('saveCredential', () => {
     );
     expect(accept).toHaveBeenCalledWith('vercel', { token: 'fake-vercel-token' });
     expect(status).toEqual({
-      configured: { cloudflare: false, netlify: false, vercel: true, edgeone: false },
+      configured: {
+        cloudflare: false,
+        netlify: false,
+        vercel: true,
+        edgeone: false,
+        'edgeone-china': false,
+      },
       defaultProvider: 'vercel',
     });
     expect(credentialFor('vercel')).toEqual({ token: 'fake-vercel-token' });
@@ -55,18 +61,33 @@ describe('saveCredential', () => {
 it('keeps the default on a configured platform and clears it when that credential goes', async () => {
   await saveCredential({ provider: 'netlify', token: 'fake-netlify' }, accept);
   await saveCredential(
-    { provider: 'edgeone', token: 'fake-edgeone', site: 'china', area: 'mainland' },
+    { provider: 'edgeone-china', token: 'fake-edgeone', area: 'mainland' },
     accept,
   );
   expect(credentialStatus().defaultProvider).toBe('netlify');
   expect(() => setDefaultProvider('vercel')).toThrow('Vercel');
-  expect(setDefaultProvider('edgeone').defaultProvider).toBe('edgeone');
-  expect(removeCredential('edgeone')).toEqual({
-    configured: { cloudflare: false, netlify: true, vercel: false, edgeone: false },
+  expect(setDefaultProvider('edgeone-china').defaultProvider).toBe('edgeone-china');
+  expect(removeCredential('edgeone-china')).toEqual({
+    configured: {
+      cloudflare: false,
+      netlify: true,
+      vercel: false,
+      edgeone: false,
+      'edgeone-china': false,
+    },
     defaultProvider: null,
   });
   removeCredential('netlify');
   expect(hostPorts().secrets.read(CREDENTIALS_NAMESPACE)).toBeNull();
+});
+
+it('reads an EdgeOne credential saved before the split as the international site', () => {
+  hostPorts().secrets.write(
+    CREDENTIALS_NAMESPACE,
+    JSON.stringify({ edgeone: { token: 'fake-edgeone', site: 'global', area: 'overseas' } }),
+  );
+  expect(credentialFor('edgeone')).toEqual({ token: 'fake-edgeone', area: 'overseas' });
+  expect(credentialStatus().configured['edgeone-china']).toBe(false);
 });
 
 describe('resolveProvider', () => {

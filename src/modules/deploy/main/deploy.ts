@@ -110,7 +110,7 @@ export async function prepareDeploy(
   const notices = preflight(provider, { files, totalBytes: bundle.totalBytes });
   if (provider === 'vercel')
     notices.push('Vercel Hobby 方案仅限个人或非商业用途（服务条款第 4 节）。');
-  if (provider !== 'edgeone')
+  if (provider !== 'edgeone' && provider !== 'edgeone-china')
     notices.push(
       `${providerNames[provider]} 的默认域名在中国大陆可能无法直连，可在平台绑定自定义域名。`,
     );

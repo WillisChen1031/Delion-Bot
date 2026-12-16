@@ -30,6 +30,7 @@ export const providerLimits: Record<
   netlify: { files: 25_000 },
   vercel: { files: 15_000, softTotalBytes: 100 * 1000 * 1000 },
   edgeone: { files: 20_000 },
+  'edgeone-china': { files: 20_000 },
 };
 
 const ignoredNames = new Set(['.git', 'node_modules', '.DS_Store']);

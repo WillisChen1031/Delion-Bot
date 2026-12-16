@@ -17,11 +17,11 @@ async function opened(input: Input) {
 describe('openTokenPage', () => {
   it('opens a fixed https page on each platform’s own dashboard', async () => {
     const cases: [Input, string][] = [
-      [{ provider: 'cloudflare', site: 'global' }, 'dash.cloudflare.com'],
-      [{ provider: 'netlify', site: 'global' }, 'app.netlify.com'],
-      [{ provider: 'vercel', site: 'china' }, 'vercel.com'],
-      [{ provider: 'edgeone', site: 'global' }, 'console.tencentcloud.com'],
-      [{ provider: 'edgeone', site: 'china' }, 'console.cloud.tencent.com'],
+      ['cloudflare', 'dash.cloudflare.com'],
+      ['netlify', 'app.netlify.com'],
+      ['vercel', 'vercel.com'],
+      ['edgeone', 'console.tencentcloud.com'],
+      ['edgeone-china', 'console.cloud.tencent.com'],
     ];
     for (const [input, host] of cases) {
       const url = await opened(input);
@@ -31,7 +31,7 @@ describe('openTokenPage', () => {
   });
 
   it('prefills the Cloudflare token form with the permissions publishing needs', async () => {
-    const url = await opened({ provider: 'cloudflare', site: 'global' });
+    const url = await opened('cloudflare');
     expect(url.pathname).toBe('/profile/api-tokens');
     expect(JSON.parse(url.searchParams.get('permissionGroupKeys')!)).toEqual([
       { key: 'workers_scripts', type: 'edit' },

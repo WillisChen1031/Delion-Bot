@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { edgeone } from '../../../../../src/modules/deploy/main/adapters/edgeone';
+import { edgeone, edgeoneChina } from '../../../../../src/modules/deploy/main/adapters/edgeone';
 import { context, fakePlatform, file, jsonBody, type Call } from '../fake-platform';
 
 const china = 'https://pages-api.cloud.tencent.com/v1';
 const global = 'https://pages-api.edgeone.ai/v1';
-const credential = { token: 'fake-edgeone-token', site: 'china', area: 'mainland' } as const;
+const credential = { token: 'fake-edgeone-token', area: 'mainland' } as const;
 const action = (name: string) => (call: Call) =>
   call.method === 'POST' && jsonBody(call).Action === name;
 const reply = (response: unknown) => ({ Code: 0, Data: { Response: response } });
@@ -81,7 +81,7 @@ describe('deploy', () => {
       )
       .step('DescribePagesEncipherToken', reply({ Token: 'tok+/=', Timestamp: 1765890000 }));
 
-    const result = await edgeone.deploy(
+    const result = await edgeoneChina.deploy(
       credential,
       {
         name: 'my-site',
@@ -147,7 +147,7 @@ describe('deploy', () => {
       );
 
     const result = await edgeone.deploy(
-      { token: 'fake', site: 'global', area: 'global' },
+      { token: 'fake', area: 'global' },
       { name: 'ignored', files: [file('index.html', 'x')], spa: false, projectRef: 'pages-9' },
       context(),
     );
@@ -178,7 +178,7 @@ describe('deploy', () => {
       }),
     );
     await expect(
-      edgeone.deploy(
+      edgeoneChina.deploy(
         credential,
         { name: 'x', files: [file('index.html', 'x')], spa: false, projectRef: 'pages-1' },
         context(),
@@ -194,9 +194,10 @@ describe('gateway errors', () => {
       reply({ Error: { Code: 'AuthFailure.TokenFailure', Message: 'token invalid' } }),
     );
     await expect(
-      edgeone.exists(credential, 'my-site', new AbortController().signal),
+      edgeoneChina.exists(credential, 'my-site', new AbortController().signal),
     ).rejects.toMatchObject({
       failure: {
+        provider: 'edgeone-china',
         status: 200,
         code: 'AuthFailure.TokenFailure',
         message: 'token invalid',
@@ -207,7 +208,7 @@ describe('gateway errors', () => {
 
   it('hints at the other site when the token belongs elsewhere', async () => {
     gateway(china).step('TokenPing', { Code: 109, Message: 'region mismatch' });
-    await expect(edgeone.verify(credential, new AbortController().signal)).rejects.toThrow(
+    await expect(edgeoneChina.verify(credential, new AbortController().signal)).rejects.toThrow(
       '国际站',
     );
   });
@@ -220,7 +221,7 @@ it('finds projects by exact name and removes only projects that still exist', as
     .step('DescribePagesProjects', reply({ Projects: [] }))
     .step('DescribePagesProjects', reply({ Projects: [{ ProjectId: 'p2', Name: 'x' }] }))
     .step('DeletePagesProject', reply({}));
-  expect(await edgeone.exists(credential, 'my-site', signal)).toBe(false);
-  expect(await edgeone.remove(credential, 'gone', signal)).toBe('missing');
-  expect(await edgeone.remove(credential, 'p2', signal)).toBe('removed');
+  expect(await edgeoneChina.exists(credential, 'my-site', signal)).toBe(false);
+  expect(await edgeoneChina.remove(credential, 'gone', signal)).toBe('missing');
+  expect(await edgeoneChina.remove(credential, 'p2', signal)).toBe('removed');
 });

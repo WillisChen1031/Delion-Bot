@@ -1,6 +1,6 @@
 # 静态网站部署：平台事实
 
-本页记录 Delion Bot 接入的四个静态网站平台的部署接口、鉴权方式、限额、限速、错误与重试语义。适配器代码按本页实现；平台改了接口，先改本页，再改适配器。
+本页记录 Delion Bot 接入的四个静态网站平台的部署接口、鉴权方式、所需权限、限额、限速、错误与重试语义。EdgeOne 的国际站和中国站账号、Token 互不相通，在设置里是两个独立的平台，共五个入口。适配器代码按本页实现；平台改了接口，先改本页，再改适配器。
 
 Delion Bot 不提供托管、官方部署或官方 CDN。网站发布到用户自己的平台账号，凭据由用户自行申请并保存在本机（见[产品边界](what-we-not-do.md)）。
 
@@ -23,7 +23,7 @@ Delion Bot 不提供托管、官方部署或官方 CDN。网站发布到用户�
 
 | 项目             | 内容                                                                                                                                                                                                                                                                                         |
 | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 鉴权             | API Token，`Authorization: Bearer <token>`；另需 Account ID。Token 需要 Workers Scripts 写权限。                                                                                                                                                                                             |
+| 鉴权             | API Token，`Authorization: Bearer <token>`；另需 Account ID。Token 需要 Workers Scripts 编辑权限，见[需要的权限与配置步骤](#需要的权限与配置步骤)。                                                                                                                                          |
 | 凭据校验（只读） | `GET /client/v4/accounts/{account_id}/workers/subdomain`，返回 `result.subdomain`，同时用于拼默认地址。                                                                                                                                                                                      |
 | 1. 上传会话      | `POST /client/v4/accounts/{account_id}/workers/scripts/{script_name}/assets-upload-session`，请求体 `{ manifest: { "/路径": { hash, size } } }`，清单须列全部文件。返回 `result.jwt`（1 小时有效）和 `result.buckets`（待上传哈希分组）；`buckets` 为空时 `jwt` 已是完成令牌。               |
 | 2. 上传文件      | `POST /client/v4/accounts/{account_id}/workers/assets/upload?base64=true`，`multipart/form-data`，`Authorization: Bearer <上传 jwt>`。每个分组一次请求，字段名是哈希，值是文件 base64 内容，Content-Type 即访问时的类型。最后一次返回 201 和完成令牌。                                       |
@@ -117,9 +117,9 @@ Phase 0 结论：官方文档里的 Makers API（`makers.intl.tencentcloudapi.co
 | 项目             | 内容                                                                                                                                                                                                                                                                               |
 | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 鉴权             | `Authorization: Bearer <API Token>`。Token 在 Makers 控制台「API Token」标签页创建，有效期 1 天到 1 年。                                                                                                                                                                           |
-| 站点             | `global` 用 `https://pages-api.edgeone.ai/v1`（国际站），`china` 用 `https://pages-api.cloud.tencent.com/v1`（中国站），Token 只能用在签发它的站点。                                                                                                                               |
+| 站点             | 两个独立平台：「EdgeOne 国际站」（`edgeone`）用 `https://pages-api.edgeone.ai/v1`，「EdgeOne 中国站」（`edgeone-china`）用 `https://pages-api.cloud.tencent.com/v1`。各自保存 Token，Token 只能用在签发它的站点。                                                                  |
 | 请求格式         | `POST` JSON `{ Action, ...参数 }`；响应 `{ Code, Message, RequestId, Data: { Response } }`，`Code` 为 0 表示成功。失败也可能放在 `Data.Response.Error.Message`。                                                                                                                   |
-| 凭据校验（只读） | `{ Action: "TokenPing" }`；HTTP 非 2xx 或 `Code` 为 109、`Message` 提到 region 时，表示 Token 不属于该站点。                                                                                                                                                                       |
+| 凭据校验（只读） | `{ Action: "TokenPing" }`；HTTP 非 2xx 或 `Code` 为 109、`Message` 提到 region 时，表示 Token 不属于该站点，提示改到另一个站点的入口添加。                                                                                                                                         |
 | 查项目           | `DescribePagesProjects`，`{ Filters: [{ Name: "Name" \| "ProjectId", Values: [...] }], Offset, Limit, OrderBy: "CreatedOn" }`，返回 `Projects[]`（`ProjectId`、`Name`、`PresetDomain`、`CustomDomains[{ Domain, Status }]`、`IsTld`、`Area`）。                                    |
 | 建项目           | `CreatePagesProject`，`{ Name, Provider: "Upload", Channel: "Custom", Area }`。`Area` 取 `global`（含中国大陆）、`overseas` 或 `mainland`，默认 `global`。`project_ref` 记 `ProjectId`。                                                                                           |
 | 取上传凭证       | `DescribePagesCosTempToken`，`{ ProjectId }`，返回 `Bucket`、`Region`、`TargetPath`、`ExpiredTime` 与临时密钥 `Credentials{ TmpSecretId, TmpSecretKey, Token }`。                                                                                                                  |
@@ -152,15 +152,100 @@ COS 请求签名（临时密钥）：
 - 官方 CLI：npm 包 [`edgeone`](https://www.npmjs.com/package/edgeone) 1.7.10（网关地址、`TokenPing`、`Area` 取值、部署轮询与临时链接逻辑；只读源码，未运行）
 - [COS 请求签名](https://cloud.tencent.com/document/product/436/7778)
 
+## 需要的权限与配置步骤
+
+设置 › 网站发布 的每个凭据弹窗都列出「需要的权限」和编号的「配置步骤」，文字在 `src/modules/deploy/view/guides.ts`。平台改了界面或权限名，这里和 `guides.ts` 一起改。下表的「必需」按适配器实际调用的接口核对；标「未核实」的是文档没写清、要真机确认的。
+
+### Cloudflare
+
+| 权限                                                | 要求   | 原因                                                                                                                                                                                                                                                                                                                   |
+| --------------------------------------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 帐户 › Workers 脚本 › 编辑（Workers Scripts Write） | 必需   | 适配器调用的 `GET workers/subdomain`、`GET workers/scripts`、`GET workers/domains`、`POST assets-upload-session`、`PUT scripts/{name}`、`POST scripts/{name}/subdomain`、`DELETE scripts/{name}`，API 参考都把它列为可接受的 Token 权限。上传文件那一步用上传会话的 JWT，不看 Token 权限。只选「读取」不能上传和发布。 |
+| 帐户 › 帐户设置 › 读取（Account Settings Read）     | 可选   | 只用于 `GET /accounts` 自动读出 Account ID。Cloudflare 自己的「Edit Cloudflare Workers」模板也带这一项。**未核实**：只有 Workers 脚本权限时 `GET /accounts` 能否列出账号，文档没写；读不到时可手动填 Account ID。                                                                                                      |
+| 区域（Zone）权限                                    | 不需要 | 只发布到 `workers.dev` 默认地址；自定义域名由用户在控制台绑定，应用只读取。                                                                                                                                                                                                                                            |
+
+- 帐户范围：策略里选「包括」，帐户选「所有帐户」或要发布到的那个帐户；选指定帐户时，Account ID 要填那个帐户的。
+- 前置条件：帐户已分配 `workers.dev` 子域名（Workers & Pages 页面的 Your subdomain），否则保存时校验失败。
+- 可选项：客户端 IP 筛选；有效期可选不过期、7 天、30 天、90 天、1 年或自定义。令牌只在创建后显示一次。
+- Token 的权限不会超过创建者在该帐户里的成员角色；Workers Editor 成员角色不能创建或删除 Worker。
+- 中文界面的「创建令牌」「令牌名称」「策略」「包括」「所有帐户」「搜索权限组」「开发人员平台」按用户截图核对；「帐户设置」「Workers 脚本」等其余中文权限名**未核实**，Cloudflare 没有中文版开发者文档。模板链接预选 `account_settings` 读取是否生效**未核实**：截图只显示「开发人员平台」里选中 1 项，所以步骤写成「没有预选上就自己加」。
+
+来源：
+
+- [Create API token](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/)
+- [API token template URLs](https://developers.cloudflare.com/fundamentals/api/how-to/account-owned-token-template/)
+- [Create Worker Assets Upload Session（可接受 Workers Admin、Workers Scripts Write）](https://developers.cloudflare.com/api/workers/assets/upload/methods/create-session/)
+- [Upload Worker](https://developers.cloudflare.com/api/resources/workers/subresources/scripts/methods/update/)、[Delete Worker](https://developers.cloudflare.com/api/resources/workers/subresources/scripts/methods/delete/)
+- [Workers 角色与权限](https://developers.cloudflare.com/workers/authorization/workers/)
+- [workers.dev 子域名](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/)
+
+### Netlify
+
+| 权限                                          | 要求   | 原因                                                                                                                    |
+| --------------------------------------------- | ------ | ----------------------------------------------------------------------------------------------------------------------- |
+| Personal access token（账号全部权限）         | 必需   | 个人 Token 没有权限范围可选，按本人身份访问。**推断**：文档只写了 SAML 勾选项，没写权限范围，等同于本人能做的所有操作。 |
+| 团队角色 Owner、Developer 或 Internal Builder | 发布时 | 这三个角色能新建项目；Publisher 能发布但不能新建项目。                                                                  |
+| 团队角色 Owner                                | 删除时 | 只有 Owner 能删除或转移项目。                                                                                           |
+| Allow access to my SAML-based Netlify team    | 可选   | 只有团队用 SAML 单点登录时才需要。                                                                                      |
+
+- 新建站点用 `POST /api/v1/sites`，按 API 参考默认建在个人团队（personal team）。
+- 步骤：User settings › Applications › Personal access tokens › New access token → 填描述 → 需要时勾选 SAML → 选 Expiration → Generate token → 复制（离开页面后看不到）。Expiration 的具体选项**未核实**。
+- 修改 Netlify 密码会让所有 Personal access token 失效。
+
+来源：
+
+- [Get started with the Netlify API（创建 Personal access token）](https://docs.netlify.com/api-and-cli-guides/api-guides/get-started-with-api/)
+- [Roles and permissions](https://docs.netlify.com/manage/accounts-and-billing/team-management/roles-and-permissions/)
+- [Netlify Open API 参考（createSite）](https://open-api.netlify.com/)
+
+### Vercel
+
+| 权限                                           | 要求         | 原因                                                                                                                                                                                          |
+| ---------------------------------------------- | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Scope：Full Account，或一个团队的 All Projects | 必需         | Vercel 的 Token 没有更细的权限。只限单个项目的 Token 会拒绝访问其他项目、用户级和团队级资源，既不能新建项目，也调不了凭据校验用的 `GET /v2/user`。                                            |
+| 团队角色 Owner 或 Member                       | 发布到团队时 | 两者都自带 Create Project 和 Full Production Deployment。Developer 要团队另加这两个权限组才能新建项目、直接发布到生产环境。团队角色只在 Pro 和 Enterprise 方案里有，个人 Hobby 账号不受影响。 |
+
+- `teamId`：团队 Scope 的 Token 不需要；Full Account Token 默认作用于默认团队，要发布到别的团队时传 `teamId`（团队 Settings › General）。
+- 步骤：Account Settings › Tokens → 填名称 → 选 Scope → 选 Expiration → Create Token → 复制（只显示一次）。
+- **未核实**：团队 Scope 的 Token 调 `GET /v2/user` 是否成功（文档对权限不足的 Token 只描述返回有限字段）；Expiration 的具体选项。
+
+来源：
+
+- [Access tokens](https://vercel.com/docs/accounts/access-tokens)
+- [Access Roles 与权限组](https://vercel.com/docs/rbac/access-roles)
+- [Find your team ID](https://vercel.com/docs/accounts#find-your-team-id)
+
+### EdgeOne 国际站与中国站
+
+两个站点的规则相同，账号、Token、控制台地址分开。
+
+| 权限              | 要求       | 原因                                                                                                                                                                                                                                                                                                                                      |
+| ----------------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Makers API Token  | 必需       | Token 绑定一个空间，没有权限或项目范围选项，能管理该空间里的全部 Makers 项目。有效期 1 天到 1 年。                                                                                                                                                                                                                                        |
+| 子账号的 CAM 授权 | 用子账号时 | 主账号默认拥有全部权限；子账号、协作者和角色要管理员授权后才能用控制台或 CLI。`QcloudTEOFullAccess` 为全部权限；自定义策略至少要 `teo:CreatePagesResources`、`teo:ModifyPagesResources`，删除还要 `teo:DeletePagesResources`；`QcloudTEOReadOnlyAccess` 只读。**未核实**：子账号创建的 API Token 调网关时是否也受这些策略限制，文档没写。 |
+
+- 前置条件：第一次使用要在控制台开通 Makers（中国站文档写明开通后自动获得免费套餐）。是否要求实名认证**未核实**。
+- 国际站步骤（英文界面）：Makers 控制台 → API Token 标签页 → Create API Token → 填 Token description → 选过期时间 → Submit。国际站文档没给 API Token 标签页的直达地址，按钮打开 Makers 控制台首页；`?tab=api` 在国际站是否可用**未核实**。
+- 中国站步骤（中文界面）：Makers 控制台切到「API Token」标签页 → 单击「创建 API Token」→ 填「Token 描述」→ 选「过期时间」→ 单击「提交」。按钮直接打开中国站文档给出的 `?tab=api` 地址。
+- Token 是否只显示一次、每个空间能建几个 Token：**未核实**。
+- 加速区域：全球（含中国大陆，API 值 `global`）、海外（不含中国大陆，`overseas`）、中国大陆（`mainland`）。区域含中国大陆时，自定义域名要先完成工信部备案；在中国大陆网络下默认域名只能用系统生成的预览链接访问，有效期 3 小时，过期返回 401。
+- 设置分成两个平台之前保存的 EdgeOne 凭据按国际站读取（旧记录里的站点字段被丢弃）。当时如果存的是中国站 Token，要在「EdgeOne 中国站」重新添加，再移除国际站那条。
+
+来源：
+
+- [API Token（国际站）](https://pages.edgeone.ai/document/api-token)、[API Token（中国站）](https://cloud.tencent.com/document/product/1552/127422)
+- [访问权限（国际站）](https://pages.edgeone.ai/document/access-permission)、[访问权限（中国站）](https://cloud.tencent.com/document/product/1552/140779)
+- [域名概览（国际站）](https://pages.edgeone.ai/document/domain-overview)、[域名与加速区域（中国站）](https://cloud.tencent.com/document/product/1552/127403)
+
 ## 获取凭据
 
-设置 › 网站发布 的凭据弹窗里有「前往 … 创建 Token」按钮，用系统默认浏览器打开平台自己的 Token 页面。地址写死在主进程代码里；界面只传平台和 EdgeOne 站点，由主进程用 `shell.openExternal` 打开。
+设置 › 网站发布 的凭据弹窗里有「前往 … 创建 Token」按钮，用系统默认浏览器打开平台自己的 Token 页面。地址写死在主进程代码里；界面只传平台，由主进程用 `shell.openExternal` 打开。
 
 | 平台           | 打开的页面                                                                                                      | 说明                                                                                                                                                                    |
 | -------------- | --------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Cloudflare     | `https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=…&accountId=*&zoneId=all&name=Delion%20Bot` | 用户 Token 模板链接，预选 `workers_scripts` 编辑和 `account_settings` 读取。用户 Token 模板里对不上的权限键会被静默丢弃，只用文档列出的键，类型写 `edit` 不写 `write`。 |
 | Netlify        | `https://app.netlify.com/user/applications#personal-access-tokens`                                              | Personal access tokens，点 New access token。                                                                                                                           |
-| Vercel         | `https://vercel.com/account/tokens`                                                                             | Scope 选团队或项目的 Token 不需要 `teamId`；Full Account Token 发布到团队时才需要，Team ID 在团队 Settings › General。                                                  |
+| Vercel         | `https://vercel.com/account/tokens`                                                                             | Scope 选团队的 Token 不需要 `teamId`；Full Account Token 发布到默认团队以外的团队时才需要，Team ID 在团队 Settings › General。只限单个项目的 Token 用不了。             |
 | EdgeOne 国际站 | `https://console.tencentcloud.com/edgeone/makers`                                                               | 国际站文档没有给 API Token 标签页的直达地址，打开 Makers 控制台后切到「API Token」。                                                                                    |
 | EdgeOne 中国站 | `https://console.cloud.tencent.com/edgeone/pages?tab=api`                                                       | 中国站文档给出的 API Token 标签页地址。                                                                                                                                 |
 
@@ -200,12 +285,13 @@ Cloudflare 的 API Token 粘贴进来（或输入框失焦）后，主进程用�
 
 ## 验收记录
 
-| 平台       | 首次发布 | 原地更新 | 删除   | 默认地址大陆直连 | 自定义域名大陆直连 |
-| ---------- | -------- | -------- | ------ | ---------------- | ------------------ |
-| Cloudflare | 未验收   | 未验收   | 未验收 | 未验收           | 未验收             |
-| Netlify    | 未验收   | 未验收   | 未验收 | 未验收           | 未验收             |
-| Vercel     | 未验收   | 未验收   | 未验收 | 未验收           | 未验收             |
-| EdgeOne    | 未验收   | 未验收   | 未验收 | 未验收           | 未验收             |
+| 平台           | 首次发布 | 原地更新 | 删除   | 默认地址大陆直连 | 自定义域名大陆直连 |
+| -------------- | -------- | -------- | ------ | ---------------- | ------------------ |
+| Cloudflare     | 未验收   | 未验收   | 未验收 | 未验收           | 未验收             |
+| Netlify        | 未验收   | 未验收   | 未验收 | 未验收           | 未验收             |
+| Vercel         | 未验收   | 未验收   | 未验收 | 未验收           | 未验收             |
+| EdgeOne 国际站 | 未验收   | 未验收   | 未验收 | 未验收           | 未验收             |
+| EdgeOne 中国站 | 未验收   | 未验收   | 未验收 | 未验收           | 未验收             |
 
 失败路径（Token 失效、超限额、站点名冲突、超时）各平台都需记录错误原文与「可重试」标注是否正确。
 

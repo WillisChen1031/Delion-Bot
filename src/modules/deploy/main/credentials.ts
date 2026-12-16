@@ -25,6 +25,7 @@ const stored = z.object({
   netlify: credentialInput.options[1].omit({ provider: true }).optional(),
   vercel: credentialInput.options[2].omit({ provider: true }).optional(),
   edgeone: credentialInput.options[3].omit({ provider: true }).optional(),
+  'edgeone-china': credentialInput.options[4].omit({ provider: true }).optional(),
 });
 
 type Stored = z.infer<typeof stored>;

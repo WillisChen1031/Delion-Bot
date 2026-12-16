@@ -389,7 +389,12 @@ const siteDeployParameters: Record<string, unknown> = {
       type: 'string',
       description: 'Site name on the platform: lowercase letters, digits and hyphens.',
     },
-    provider: { type: 'string', enum: ['cloudflare', 'netlify', 'vercel', 'edgeone'] },
+    provider: {
+      type: 'string',
+      enum: ['cloudflare', 'netlify', 'vercel', 'edgeone', 'edgeone-china'],
+      description:
+        'edgeone is EdgeOne international (edgeone.ai), edgeone-china is EdgeOne China (cloud.tencent.com).',
+    },
     siteId: {
       type: 'string',
       description: 'Registered site id from site_list, only when updating.',

@@ -33,7 +33,7 @@ Show the user the matching entries from `site_list` and ask them to choose: crea
 
 ## 4. Publish
 
-Call `site_deploy` with `path`, `projectName`, and `provider` when the user picked a platform. The app shows the user a confirmation with the file count, total size, platform and whether an existing site is overwritten.
+Call `site_deploy` with `path`, `projectName`, and `provider` when the user picked a platform. EdgeOne has two separate entries with their own tokens: `edgeone` is the international site (edgeone.ai) and `edgeone-china` is the China site (cloud.tencent.com). The app shows the user a confirmation with the file count, total size, platform and whether an existing site is overwritten.
 
 Report the `url` and, when present, `customDomain`. Default `workers.dev`, `netlify.app` and `vercel.app` addresses are often unreachable from mainland China; a custom domain bound on the platform works better. For EdgeOne, `previewUrl` is a temporary link; long-term access needs a custom domain.
 

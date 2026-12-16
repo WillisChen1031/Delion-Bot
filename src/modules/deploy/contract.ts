@@ -1,7 +1,13 @@
 import { z } from 'zod';
 import { defineContract } from '../../core/protocol/contract';
 
-export const siteProviders = ['cloudflare', 'netlify', 'vercel', 'edgeone'] as const;
+export const siteProviders = [
+  'cloudflare',
+  'netlify',
+  'vercel',
+  'edgeone',
+  'edgeone-china',
+] as const;
 export const siteProvider = z.enum(siteProviders);
 export type SiteProvider = z.infer<typeof siteProvider>;
 
@@ -9,10 +15,10 @@ export const providerNames: Record<SiteProvider, string> = {
   cloudflare: 'Cloudflare',
   netlify: 'Netlify',
   vercel: 'Vercel',
-  edgeone: 'EdgeOne',
+  edgeone: 'EdgeOne 国际站',
+  'edgeone-china': 'EdgeOne 中国站',
 };
 
-export const edgeoneSites = ['global', 'china'] as const;
 export const edgeoneAreas = ['global', 'overseas', 'mainland'] as const;
 
 const finding = z.object({ path: z.string(), rule: z.string() });
@@ -62,7 +68,11 @@ export const credentialInput = z.discriminatedUnion('provider', [
   z.object({
     provider: z.literal('edgeone'),
     token: z.string().trim().min(1).max(2000),
-    site: z.enum(edgeoneSites),
+    area: z.enum(edgeoneAreas),
+  }),
+  z.object({
+    provider: z.literal('edgeone-china'),
+    token: z.string().trim().min(1).max(2000),
     area: z.enum(edgeoneAreas),
   }),
 ]);
@@ -108,10 +118,7 @@ export const deployContract = defineContract(
       input: z.string().trim().min(1).max(500),
       output: z.array(z.object({ id: z.string(), name: z.string() })),
     },
-    openTokenPage: {
-      input: z.object({ provider: siteProvider, site: z.enum(edgeoneSites) }),
-      output: z.void(),
-    },
+    openTokenPage: { input: siteProvider, output: z.void() },
   },
   { sites: z.undefined(), credentials: z.undefined() },
 );

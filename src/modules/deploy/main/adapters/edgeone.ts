@@ -1,3 +1,4 @@
+import { providerNames } from '../../contract';
 import type { Credential } from '../credentials';
 import { DeployError, localFailure } from '../errors';
 import { json, send, wait, type Endpoint, type ErrorReader } from '../http';
@@ -6,11 +7,14 @@ import { cosAuthorization, cosEncode } from './cos-sign';
 import { pool, type Adapter } from './types';
 
 type EdgeOne = Credential<'edgeone'>;
+type Site = keyof typeof edgeoneGateways;
 
 export const edgeoneGateways = {
   global: 'https://pages-api.edgeone.ai/v1',
   china: 'https://pages-api.cloud.tencent.com/v1',
 } as const;
+
+const providers = { global: 'edgeone', china: 'edgeone-china' } as const;
 
 interface Envelope<T> {
   Code?: number;
@@ -28,13 +32,14 @@ export const readEdgeOneError: ErrorReader = (body, text) => {
   };
 };
 
-const endpoint = (stage: string, signal?: AbortSignal): Endpoint => ({
-  provider: 'edgeone',
+const endpoint = (site: Site, stage: string, signal?: AbortSignal): Endpoint => ({
+  provider: providers[site],
   stage,
   signal,
 });
 
 async function call<T>(
+  site: Site,
   credential: EdgeOne,
   stage: string,
   action: string,
@@ -42,8 +47,8 @@ async function call<T>(
   signal?: AbortSignal,
 ) {
   const envelope = await json<Envelope<T>>(
-    endpoint(stage, signal),
-    edgeoneGateways[credential.site],
+    endpoint(site, stage, signal),
+    edgeoneGateways[site],
     {
       method: 'POST',
       headers: { Authorization: `Bearer ${credential.token}`, 'Content-Type': 'application/json' },
@@ -54,7 +59,7 @@ async function call<T>(
   const failure = readEdgeOneError(envelope, '');
   if ((envelope?.Code !== undefined && envelope.Code !== 0) || envelope?.Data?.Response?.Error)
     throw new DeployError({
-      provider: 'edgeone',
+      provider: providers[site],
       stage,
       status: 200,
       code: failure.code,
@@ -74,12 +79,14 @@ interface Project {
 }
 
 async function findProject(
+  site: Site,
   credential: EdgeOne,
   filter: 'Name' | 'ProjectId',
   value: string,
   signal: AbortSignal,
 ) {
   const result = await call<{ Projects?: Project[] }>(
+    site,
     credential,
     'lookup',
     'DescribePagesProjects',
@@ -108,10 +115,10 @@ interface DeploymentRecord {
   ErrMsg?: string;
 }
 
-export const edgeone: Adapter<EdgeOne> = {
+const edgeoneAdapter = (site: Site): Adapter<EdgeOne> => ({
   async verify(credential, signal) {
     try {
-      await call(credential, 'verify', 'TokenPing', {}, signal);
+      await call(site, credential, 'verify', 'TokenPing', {}, signal);
     } catch (error) {
       if (
         error instanceof DeployError &&
@@ -119,14 +126,14 @@ export const edgeone: Adapter<EdgeOne> = {
       )
         throw new DeployError({
           ...error.failure,
-          message: `${error.failure.message}（这个 Token 不属于所选站点，请换成${credential.site === 'global' ? '中国站' : '国际站'}再试）`,
+          message: `${error.failure.message}（这个 Token 不是${site === 'global' ? '国际站' : '中国站'}签发的，请到「${providerNames[providers[site === 'global' ? 'china' : 'global']]}」添加）`,
         });
       throw error;
     }
   },
 
   async exists(credential, name, signal) {
-    return Boolean(await findProject(credential, 'Name', name, signal));
+    return Boolean(await findProject(site, credential, 'Name', name, signal));
   },
 
   async deploy(credential, request, context) {
@@ -135,16 +142,19 @@ export const edgeone: Adapter<EdgeOne> = {
     let projectId = request.projectRef;
     if (!projectId) {
       const created = await call<{ ProjectId?: string }>(
+        site,
         credential,
         'create',
         'CreatePagesProject',
         { Name: request.name, Provider: 'Upload', Channel: 'Custom', Area: credential.area },
         signal,
       );
-      if (!created.ProjectId) throw localFailure('create', 'EdgeOne 没有返回项目 ID。', 'edgeone');
+      if (!created.ProjectId)
+        throw localFailure('create', 'EdgeOne 没有返回项目 ID。', providers[site]);
       projectId = created.ProjectId;
     }
     const token = await call<CosToken>(
+      site,
       credential,
       'upload',
       'DescribePagesCosTempToken',
@@ -167,7 +177,7 @@ export const edgeone: Adapter<EdgeOne> = {
         end: start + 3600,
       });
       await send(
-        { ...endpoint('upload', signal), timeoutMs: 300_000 },
+        { ...endpoint(site, 'upload', signal), timeoutMs: 300_000 },
         `https://${host}${key.split('/').map(cosEncode).join('/')}`,
         {
           method: 'PUT',
@@ -186,6 +196,7 @@ export const edgeone: Adapter<EdgeOne> = {
       context.progress(`上传文件 ${++done}/${request.files.length}`);
     });
     const created = await call<{ DeploymentId?: string }>(
+      site,
       credential,
       'publish',
       'CreatePagesDeployment',
@@ -203,6 +214,7 @@ export const edgeone: Adapter<EdgeOne> = {
     context.progress('等待平台发布');
     for (;;) {
       const list = await call<{ Deployments?: DeploymentRecord[] }>(
+        site,
         credential,
         'poll',
         'DescribePagesDeployments',
@@ -215,7 +227,7 @@ export const edgeone: Adapter<EdgeOne> = {
       if (current?.Status === 'Success') break;
       if (current && current.Status !== 'Process' && current.Status !== 'Pending')
         throw new DeployError({
-          provider: 'edgeone',
+          provider: providers[site],
           stage: 'deploy',
           status: null,
           code: current.Status,
@@ -225,15 +237,15 @@ export const edgeone: Adapter<EdgeOne> = {
         });
       await wait(pollMs, signal);
     }
-    const project = await findProject(credential, 'ProjectId', projectId, signal);
+    const project = await findProject(site, credential, 'ProjectId', projectId, signal);
     const custom =
       project?.CustomDomains?.find((domain) => domain.Status === 'Pass')?.Domain ?? null;
     const preset = project?.PresetDomain ?? null;
-    const direct =
-      project?.IsTld === 1 || project?.Area === 'overseas' || credential.site === 'global';
+    const direct = project?.IsTld === 1 || project?.Area === 'overseas' || site === 'global';
     let previewUrl: string | undefined;
     if (preset && !direct) {
       const signed = await call<{ Token?: string; Timestamp?: number }>(
+        site,
         credential,
         'preview',
         'DescribePagesEncipherToken',
@@ -254,8 +266,11 @@ export const edgeone: Adapter<EdgeOne> = {
   },
 
   async remove(credential, projectRef, signal) {
-    if (!(await findProject(credential, 'ProjectId', projectRef, signal))) return 'missing';
-    await call(credential, 'remove', 'DeletePagesProject', { ProjectId: projectRef }, signal);
+    if (!(await findProject(site, credential, 'ProjectId', projectRef, signal))) return 'missing';
+    await call(site, credential, 'remove', 'DeletePagesProject', { ProjectId: projectRef }, signal);
     return 'removed';
   },
-};
+});
+
+export const edgeone = edgeoneAdapter('global');
+export const edgeoneChina = edgeoneAdapter('china');
