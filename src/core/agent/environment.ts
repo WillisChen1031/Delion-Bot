@@ -40,6 +40,7 @@ import { permissionPrompt } from './sandbox/permission-prompt';
 import {
   approveNonPublicRead,
   approveTool,
+  confirmTool,
   deniedMessage,
   gatedTools,
 } from './sandbox/approve-tool';
@@ -493,11 +494,13 @@ function domainTool(session: string, mode: ExecutionMode): ToolDefinition {
     const { command } = input as { command: string };
     return { keys: [`delion:${command}`], label: `运行 Delion 操作 ${command}` };
   });
+  const confirmed = (confirmation: NonNullable<Command['confirmation']>) =>
+    confirmTool(tool, session, (input) => confirmation((input as { input?: object }).input ?? {}));
   return {
     ...tool,
     async execute(id, input: { command: string; input?: object }, signal, onUpdate, context) {
-      const effect =
-        input.command === 'help' ? 'help' : availableCommands().get(input.command)?.effect;
+      const command = input.command === 'help' ? undefined : availableCommands().get(input.command);
+      const effect = input.command === 'help' ? 'help' : command?.effect;
       const decision = permissionGates.domainCommand(mode, effect);
       if (decision === 'deny')
         return {
@@ -510,6 +513,8 @@ function domainTool(session: string, mode: ExecutionMode): ToolDefinition {
           details: undefined,
           isError: true,
         };
+      if (decision === 'ask' && command?.confirmation)
+        return confirmed(command.confirmation).execute(id, input, signal, onUpdate, context);
       return (decision === 'ask' ? approved : tool).execute(id, input, signal, onUpdate, context);
     },
   };

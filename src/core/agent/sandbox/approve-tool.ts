@@ -29,12 +29,16 @@ export async function approveNonPublicRead(session: string, url: URL, signal: Ab
   signal.throwIfAborted();
 }
 
-export function approveTool(
+export interface ToolConfirmation {
+  title: string;
+  fields: { label: string; value: string }[];
+  grant?: ApprovalGrant;
+}
+
+export function confirmTool(
   tool: ToolDefinition,
   session: string,
-  title: string,
-  fields?: { label: string; value: string }[],
-  grant?: (input: unknown) => ApprovalGrant,
+  describe: (input: unknown) => ToolConfirmation,
 ): ToolDefinition {
   return {
     ...tool,
@@ -46,9 +50,7 @@ export function approveTool(
       const approval = await requestApproval({
         kind: 'tool',
         session,
-        title,
-        fields: [...(fields ?? []), { label: '参数', value: JSON.stringify(args ?? {}) }],
-        ...(grant && { grant: grant(args) }),
+        ...describe(args),
         signal: cancellation,
       });
       if (!approval.approved) return denied('The operation did not run', approval);
@@ -57,6 +59,20 @@ export function approveTool(
       return tool.execute(id, args, cancellation, onUpdate, context);
     },
   };
+}
+
+export function approveTool(
+  tool: ToolDefinition,
+  session: string,
+  title: string,
+  fields?: { label: string; value: string }[],
+  grant?: (input: unknown) => ApprovalGrant,
+): ToolDefinition {
+  return confirmTool(tool, session, (args) => ({
+    title,
+    fields: [...(fields ?? []), { label: '参数', value: JSON.stringify(args ?? {}) }],
+    ...(grant && { grant: grant(args) }),
+  }));
 }
 
 export function gatedTools(

@@ -76,6 +76,8 @@ Agent 通过 `delion` 工具调用领域能力。传入 `command: "help"` 可查
 
 命令域连同对应的内置 Skill 注册进 `core/capabilities` 的注册表，core 不认识具体业务（见 [ADR 0001](adr/0001-modular-monolith.md)）。系统提示按已启用的命令域生成，停用 Skill 后命令与说明一并消失。资源读取（`ResourceResolver`）与文档读取器也按同样方式注册。
 
+每个命令声明作用，由[权限决策表](../src/core/agent/sandbox/permission-gates.ts)决定是否询问：`write` 在自动批准模式下直接执行；`restrictedWrite` 用于删除平台上的内容这类无法撤销的操作，请求批准与自动批准都会询问。命令可以附带 `confirmation`，询问时展示它给出的标题与字段，不显示原始参数，也不提供「始终允许」。
+
 ### 2.3 skills
 
 内置 Skills（schedule、document-reading、deploy-site）由各模块注册，由应用写入 `~/.delion-bot/skills` 并交给 Pi。
@@ -94,10 +96,10 @@ Agent 通过 `delion` 工具调用领域能力。传入 `command: "help"` 可查
 
 ### 2.3.2 网站发布
 
-`site_deploy` 是 core 的工具（`core/capabilities/site-deploy.ts` 声明接口与说明，`core/agent/environment.ts` 按权限门 `siteDeploy` 挂进会话），实现由 `modules/deploy` 在 `register()` 里经 `registerSiteDeployer` 提供，做法同文档读取器。远程项目会话不提供这个工具。模块另注册 `site` 命令域（`site_list` 只读、`site_delete` 写）与 `deploy-site` Skill。
+`site_deploy` 是 core 的工具（`core/capabilities/site-deploy.ts` 声明接口与说明，`core/agent/environment.ts` 按权限门 `siteDeploy` 挂进会话），实现由 `modules/deploy` 在 `register()` 里经 `registerSiteDeployer` 提供，做法同文档读取器。远程项目会话不提供这个工具。模块另注册 `site` 命令域（`site_list` 只读、`site_delete` 受限写）与 `deploy-site` Skill。
 
 - **目录校验**（`main/site-files.ts`）：工作区围栏（字面路径与 realpath 各查一次）→ lstat 真实目录 → 根 `index.html` 为常规文件 → 遍历跳过符号链接、忽略 `.git`、`node_modules`、`.DS_Store`、`.env*`，相对路径用 POSIX 分隔符 → 空站点拒绝 → 通用与平台上限。拒绝把 `.html` 文件当 `path`。只读用户文件，单页应用的回退配置在内存里生成。
-- **确认**：计划模式与审查只读拒绝；请求批准与自动批准都弹确认；完全访问直接发布，但命中疑似敏感内容时仍弹确认。确认框列出平台、新建或覆盖、文件数、总大小、忽略项与命中的路径和规则名。
+- **确认**：计划模式与审查只读拒绝；请求批准与自动批准都弹确认；完全访问直接发布，但命中疑似敏感内容时仍弹确认。确认框列出平台、新建或覆盖、文件数、总大小、忽略项与命中的路径和规则名。`site_delete` 同样在请求批准与自动批准下逐次确认，确认框写明平台、网站、网址和删除后无法恢复；计划模式拒绝，完全访问直接删除。
 - **新建与更新**：更新必须带登记表里的 `siteId`，平台与项目名沿用登记值。新建时平台上已有同名项目但不在登记表里，直接拒绝，不覆盖。
 - **登记表**：`deployed_sites` 由模块自己的 `data/schema.ts` 建在 `delion.db`（ADR [0006](adr/0006-data-ownership.md)），只在平台返回成功后写入。资料的「网站」子项与「网站」页只读这张表，不按扩展名收集本地 HTML。
 - **凭据**：`site-deploy` 命名空间按平台保存 JSON，`site-deploy-default` 保存默认平台，都经 `safeStorage`。保存前用只读接口校验，失败不保存。Token 只在主进程的请求头里出现，不进模型上下文、会话记录和日志；工具结果只回平台名、网址和错误原文。

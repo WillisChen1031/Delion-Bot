@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { CommandEffect } from './commands';
+import type { CommandConfirmation, CommandEffect } from './commands';
 
 export const uuid = z.string().uuid();
 export const query = z.string().max(500).default('');
@@ -20,12 +20,16 @@ export function tool<T extends z.ZodType>(
   description: string,
   schema: T,
   execute: (input: z.output<T>, sessionId?: string) => unknown,
+  confirmation?: (input: z.output<T>) => CommandConfirmation,
 ) {
   return {
     effect,
     description,
     schema,
     execute: (input: unknown, sessionId?: string) => execute(schema.parse(input), sessionId),
+    ...(confirmation && {
+      confirmation: (input: unknown) => confirmation(schema.parse(input)),
+    }),
   };
 }
 
