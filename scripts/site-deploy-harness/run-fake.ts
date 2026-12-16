@@ -1,0 +1,1251 @@
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
+import { connect, type Driver } from './cdp.ts';
+
+interface Site {
+  id: string;
+  provider: string;
+  name: string;
+  url: string;
+  customDomain: string | null;
+  workspaceDir: string;
+  updatedAt: string;
+  lastState: {
+    fileCount: number;
+    totalBytes: number;
+    ignored: string[];
+    findings: { path: string; rule: string }[];
+  };
+}
+
+interface PlatformEntry {
+  platform?: string;
+  action?: string;
+  method?: string;
+  path?: string;
+  status?: number | string;
+}
+
+interface Result {
+  id: string;
+  subtask: string;
+  requirement: string;
+  pass: boolean;
+  detail: string;
+  evidence: string[];
+}
+
+interface Turn {
+  card: string;
+  reply: string;
+  platform: PlatformEntry[];
+  sites: Site[];
+  shot: string;
+}
+
+const here = dirname(new URL(import.meta.url).pathname);
+const home = resolve(process.env.DELION_TEST_HOME ?? '/tmp/delion-site-harness/profile');
+const work = dirname(home);
+const out = resolve(process.env.HARNESS_OUT ?? join(work, 'results'));
+const shots = join(out, 'shots');
+const platformLog = resolve(process.env.PLATFORM_LOG ?? join(work, 'platform.log'));
+const platformState = resolve(process.env.PLATFORM_STATE ?? join(work, 'platform-state.json'));
+const only = process.env.HARNESS_ONLY ? new Set(process.env.HARNESS_ONLY.split(',')) : null;
+mkdirSync(shots, { recursive: true });
+
+const fakeCredentials = {
+  cloudflare: { token: 'cf-harness-token-7Q2W', accountId: 'harness-account-9K' },
+  netlify: { token: 'nf-harness-token-4R8T' },
+  vercel: { token: 'vc-harness-token-6Y1U' },
+  edgeone: { token: 'eo-harness-token-3P5S' },
+};
+const badToken = 'harness-bad-token';
+const fakeGithubToken = ['ghp', '_', 'FAKE'.repeat(8), '1234'].join('');
+const providers = ['cloudflare', 'netlify', 'vercel', 'edgeone'] as const;
+const names: Record<(typeof providers)[number], string> = {
+  cloudflare: 'Cloudflare',
+  netlify: 'Netlify',
+  vercel: 'Vercel',
+  edgeone: 'EdgeOne',
+};
+
+const results: Result[] = [];
+const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
+let app: Driver;
+let shotCount = 0;
+const netlifyDeploys: number[] = [];
+
+function record(result: Result) {
+  results.push(result);
+  console.log(
+    `${result.pass ? 'PASS' : 'FAIL'} ${result.id} ${result.requirement}${result.pass ? '' : ` :: ${result.detail}`}`,
+  );
+  writeReport();
+}
+
+async function until<T>(
+  probe: () => Promise<T | null | undefined | false>,
+  timeout = 30_000,
+  every = 300,
+) {
+  const end = Date.now() + timeout;
+  for (;;) {
+    const value = await probe();
+    if (value) return value;
+    if (Date.now() > end) return null;
+    await sleep(every);
+  }
+}
+
+async function shot(name: string) {
+  shotCount += 1;
+  const file = join(shots, `${String(shotCount).padStart(3, '0')}-${name}.png`);
+  await app.shot(file);
+  return relative(out, file);
+}
+
+function platformLines() {
+  if (!existsSync(platformLog)) return [] as PlatformEntry[];
+  return readFileSync(platformLog, 'utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as PlatformEntry);
+}
+
+function platformStateNow(): Record<string, unknown> {
+  return existsSync(platformState)
+    ? (JSON.parse(readFileSync(platformState, 'utf8')) as Record<string, unknown>)
+    : {};
+}
+
+const sites = () => app.invoke<Site[]>('deploy:sites');
+
+async function clickButtonIn(selector: string, label: string) {
+  const point = await app.evaluate<{ x: number; y: number } | null>(`
+    const scope = document.querySelector(${JSON.stringify(selector)});
+    const button = scope && [...scope.querySelectorAll('button, [role=button], [role=radio], [role=tab]')].find((el) => el.innerText.trim() === ${JSON.stringify(label)} || el.getAttribute('aria-label') === ${JSON.stringify(label)});
+    if (!button) return null;
+    button.scrollIntoView({ block: 'center' });
+    const r = button.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };`);
+  if (!point) throw new Error(`No ${label} in ${selector}`);
+  await app.clickAt(point.x, point.y);
+}
+
+async function fill(label: string, value: string) {
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    await sleep(300);
+    const focused = await app.evaluate<boolean>(`
+      const input = document.querySelector('[aria-label=${JSON.stringify(label)}]');
+      if (!input) return false;
+      input.focus();
+      input.select?.();
+      return document.activeElement === input;`);
+    if (!focused) continue;
+    await app.type(value);
+    const current = await app.evaluate<string>(
+      `return document.querySelector('[aria-label=${JSON.stringify(label)}]')?.value ?? ''`,
+    );
+    if (current === value) return;
+  }
+  throw new Error(`Could not fill ${label}`);
+}
+
+const pageText = (last = 20_000) => app.text(last);
+
+async function openSettings() {
+  await app.click('网站', true);
+  await sleep(700);
+  await app.click('平台凭据', true);
+  await until(async () => (await pageText(3000)).includes('默认发布平台'), 10_000);
+  await sleep(400);
+}
+
+let accountLookup = { hint: '', value: '' };
+
+async function cloudflareAccount() {
+  await app.evaluate(`document.activeElement?.blur?.(); return true;`);
+  const hintPattern =
+    /(已读出账号[^\n]*|没能自动读取账号[^\n]*|这个 Token 读不到任何账号[^\n]*|这个 Token 能访问[^\n]*)/;
+  const read = () =>
+    app.evaluate<{ text: string; value: string }>(`
+      const input = document.querySelector('[aria-label="Cloudflare Account ID"]');
+      const dialog = input?.closest('[role=dialog],[role=alertdialog]');
+      return { text: dialog ? dialog.innerText : '', value: input ? input.value : '' };`);
+  const state = await until(async () => {
+    const current = await read();
+    const hint = hintPattern.exec(current.text)?.[1];
+    return hint ? { hint, value: current.value } : null;
+  }, 8000);
+  if (!state?.value) await fill('Cloudflare Account ID', fakeCredentials.cloudflare.accountId);
+  return state ?? { hint: '没有出现读取结果', value: '' };
+}
+
+async function saveCredential(provider: (typeof providers)[number], token: string) {
+  const row = `[data-setting-id="sites-credential-${provider}"]`;
+  const configured = (
+    await app.evaluate<string>(`document.querySelector('${row}')?.innerText ?? ''`)
+  ).includes('已保存');
+  await clickButtonIn(row, configured ? '更换' : '添加');
+  await until(async () => (await app.find(`${names[provider]} API Token`)).length > 0, 5000);
+  await fill(`${names[provider]} API Token`, token);
+  if (provider === 'cloudflare') accountLookup = await cloudflareAccount();
+  await sleep(300);
+  const logBefore = platformLines().length;
+  await app.click('验证并保存', true);
+  let answered = 0;
+  const outcome = await until(async () => {
+    const state = await app.evaluate<{ open: boolean; pending: boolean; error: string }>(`
+      const label = ${JSON.stringify(`${names[provider]} API Token`)};
+      const dialog = [...document.querySelectorAll('[role=dialog],[role=alertdialog]')].reverse().find((el) => el.querySelector('[aria-label="' + label + '"]'));
+      const text = dialog ? dialog.innerText : '';
+      return { open: Boolean(dialog), pending: text.includes('正在验证'), error: text };`);
+    if (!state.open) return 'closed';
+    if (state.pending) return null;
+    if (platformLines().length > logBefore && !answered) answered = Date.now();
+    return answered && Date.now() - answered > 2500 ? 'error' : null;
+  }, 20_000);
+  return outcome ?? 'timeout';
+}
+
+async function closeDialog() {
+  if ((await app.find('取消')).length) await app.click('取消', true);
+  await sleep(400);
+}
+
+async function setMode(mode: string) {
+  await app.click('Agent 权限');
+  await sleep(500);
+  const point = await app.evaluate<{ x: number; y: number } | null>(`
+    const option = [...document.querySelectorAll('[role=menuitemradio],[role=menuitem],[role=option]')].find((el) => el.innerText.trim() === ${JSON.stringify(mode)});
+    if (!option) return null;
+    const r = option.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };`);
+  if (!point) throw new Error(`No permission option ${mode}`);
+  await app.clickAt(point.x, point.y);
+  await sleep(600);
+  if (mode === '完全访问' && (await pageText(3000)).includes('启用完全访问')) {
+    await app.click('我已了解风险，并愿意继续');
+    await sleep(300);
+    await app.click('启用完全访问', true);
+    await sleep(600);
+  }
+  const label = (await app.find('Agent 权限'))[0]?.label ?? '';
+  if (!label.includes(mode)) throw new Error(`Permission mode is ${label}, wanted ${mode}`);
+}
+
+let chatFolder = '';
+
+async function newChat(mode: string, stage: string[] = ['live', 'rules']) {
+  const ready = await until(
+    async () => {
+      await app.key('Escape');
+      await app.click('新建聊天', true);
+      await sleep(1000);
+      return (await app.find('Agent 权限')).length > 0;
+    },
+    15_000,
+    500,
+  );
+  if (!ready) throw new Error('New chat did not open');
+  await setMode(mode);
+  await send('#READY');
+  await until(async () => (await pageText(3000)).includes('#READY 会话已建立'), 30_000);
+  const sessions = join(home, 'Documents', 'Delion Bot', 'chat-sessions');
+  chatFolder = readdirSync(sessions)
+    .map((name) => join(sessions, name))
+    .filter((path) => statSync(path).isDirectory())
+    .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0]!;
+  if (stage.length)
+    execFileSync(process.execPath, [join(here, 'stage.ts'), ...stage, '--dir', chatFolder], {
+      stdio: 'ignore',
+    });
+}
+
+async function send(message: string) {
+  await app.click('发送给助手');
+  await sleep(200);
+  await app.type(message);
+  await sleep(150);
+  await app.key('Enter');
+}
+
+const replyMarker = /#(NEW|UPDATE|LIST|DELETE|REVIEW) 结束。工具结果：/g;
+const countReplies = async () => [...(await pageText(400_000)).matchAll(replyMarker)].length;
+const approvalButtons = async () =>
+  (await app.find('允许本次')).filter((item) => item.tag === 'button');
+
+async function cardText() {
+  return app.evaluate<string>(`
+    const card = [...document.querySelectorAll('[aria-label="权限审批"]')].at(-1);
+    if (!card) return '';
+    const toggle = card.querySelector('[aria-label="展开请求内容"]');
+    if (toggle) toggle.click();
+    await new Promise((done) => setTimeout(done, 400));
+    return card.innerText;`);
+}
+
+async function waitNetlifySlot() {
+  const now = Date.now();
+  const recent = netlifyDeploys.filter((at) => now - at < 62_000);
+  if (recent.length >= 3) await sleep(62_000 - (now - recent[0]!));
+}
+
+async function turn(
+  message: string,
+  options: { decide?: 'allow' | 'deny'; netlify?: boolean; timeout?: number; name?: string } = {},
+): Promise<Turn> {
+  if (options.netlify) {
+    await waitNetlifySlot();
+    netlifyDeploys.push(Date.now());
+  }
+  const before = await countReplies();
+  const logStart = platformLines().length;
+  await send(message);
+  const cards: string[] = [];
+  const cardShots: string[] = [];
+  const timeout = options.timeout ?? 60_000;
+  let state: string | null = null;
+  for (let round = 0; round < 4; round += 1) {
+    state = await until(
+      async () =>
+        (await approvalButtons()).length ? 'card' : (await countReplies()) > before ? 'done' : null,
+      timeout,
+    );
+    if (state !== 'card') break;
+    const text = await cardText();
+    cards.push(text);
+    cardShots.push(await shot(`${options.name ?? 'turn'}-card${round ? `-${round + 1}` : ''}`));
+    const gated = /公开发布网站|site_deploy|site_delete|删除/.test(text);
+    const choice = gated ? (options.decide ?? 'deny') : 'allow';
+    await app.click(choice === 'allow' ? '1 允许本次' : '2 拒绝', true);
+    await sleep(800);
+  }
+  const card = cards
+    .filter((text) => /公开发布网站|site_deploy|site_delete|删除/.test(text))
+    .join(' || ');
+  const cardShot = cardShots.join(', ');
+  await sleep(500);
+  const text = await pageText(400_000);
+  const index = text.lastIndexOf('结束。工具结果：');
+  const reply =
+    index >= 0 && (await countReplies()) > before
+      ? text.slice(index, index + 2500)
+      : `(no reply: ${state ?? 'timeout'})`;
+  const finalShot = await shot(options.name ?? 'turn');
+  return {
+    card,
+    reply,
+    platform: platformLines().slice(logStart),
+    sites: await sites(),
+    shot: [cardShot, finalShot].filter(Boolean).join(', '),
+  };
+}
+
+function check(
+  id: string,
+  subtask: string,
+  requirement: string,
+  pass: boolean,
+  detail: string,
+  evidence: string[],
+) {
+  record({ id, subtask, requirement, pass, detail, evidence });
+}
+
+const brief = (value: string, size = 400) => value.replace(/\s+/g, ' ').slice(0, size);
+const writes = (entries: PlatformEntry[]) =>
+  entries.filter(
+    (entry) =>
+      entry.method &&
+      entry.method !== 'GET' &&
+      !/^(Describe|TokenPing|Check)/.test(entry.action ?? ''),
+  );
+const callList = (entries: PlatformEntry[]) =>
+  entries
+    .map(
+      (entry) =>
+        `${entry.method} ${entry.path}${entry.action ? ` ${entry.action}` : ''} ${entry.status}`,
+    )
+    .join(', ');
+
+function treeHash(root: string) {
+  const hash = createHash('sha256');
+  const walk = (path: string) => {
+    for (const name of readdirSync(path).sort()) {
+      const full = join(path, name);
+      const info = statSync(full, { throwIfNoEntry: false });
+      hash.update(`${relative(root, full)}:${info?.mtimeMs ?? 'link'}:${info?.size ?? 0}\n`);
+      if (info?.isDirectory() && !name.startsWith('outside')) walk(full);
+    }
+  };
+  walk(root);
+  return hash.digest('hex');
+}
+
+function writeReport() {
+  writeFileSync(join(out, 'results.json'), `${JSON.stringify(results, null, 2)}\n`);
+  const lines = [
+    '# 网站发布端到端测试（模拟平台）',
+    '',
+    `通过 ${results.filter((result) => result.pass).length} / ${results.length}`,
+    '',
+    '| 编号 | 子任务 | 要求 | 结果 | 说明 | 证据 |',
+    '| --- | --- | --- | --- | --- | --- |',
+    ...results.map(
+      (result) =>
+        `| ${result.id} | ${result.subtask} | ${result.requirement} | ${result.pass ? '通过' : '未通过'} | ${result.detail.replaceAll('|', '\\|').replaceAll('\n', ' ')} | ${result.evidence.join('<br>')} |`,
+    ),
+    '',
+  ];
+  writeFileSync(join(out, 'results.md'), lines.join('\n'));
+}
+
+const want = (id: string) => !only || [...only].some((prefix) => id.startsWith(prefix));
+
+let badAccountHint = '';
+
+async function credentialCases() {
+  await openSettings();
+  const empty = await pageText(4000);
+  check(
+    'A0',
+    '9',
+    '设置 › 网站发布列出四个平台，未配置时默认平台为不指定',
+    providers.every((provider) => empty.includes(names[provider])) && empty.includes('未配置'),
+    brief(empty, 300),
+    [await shot('settings-empty')],
+  );
+  for (const provider of providers) {
+    const before = platformLines().length;
+    const outcome = await saveCredential(provider, `${provider}-${badToken}`);
+    if (provider === 'cloudflare') badAccountHint = accountLookup.hint;
+    const text = await pageText(4000);
+    const calls = platformLines().slice(before);
+    const evidence = await shot(`settings-${provider}-bad-token`);
+    await closeDialog();
+    const status = await app.invoke<{ configured: Record<string, boolean> }>('deploy:credentials');
+    check(
+      `A1-${provider}`,
+      '9',
+      `${names[provider]} 错误 Token 在保存前被只读接口拒绝，不落盘`,
+      outcome === 'error' &&
+        !status.configured[provider] &&
+        writes(calls).length === 0 &&
+        calls.length > 0,
+      `${outcome}; 平台请求 ${calls.map((call) => `${call.method} ${call.path} ${call.status}`).join(', ')}; ${brief(text.slice(-300), 200)}`,
+      [evidence],
+    );
+  }
+  for (const provider of providers) {
+    const before = platformLines().length;
+    const outcome = await saveCredential(provider, fakeCredentials[provider].token);
+    const calls = platformLines().slice(before);
+    const status = await app.invoke<{
+      configured: Record<string, boolean>;
+      defaultProvider: string | null;
+    }>('deploy:credentials');
+    check(
+      `A2-${provider}`,
+      '9',
+      `${names[provider]} 凭据通过设置界面保存，保存前只调用只读接口`,
+      outcome === 'closed' && status.configured[provider] === true && writes(calls).length === 0,
+      `${outcome}; 平台请求 ${calls.map((call) => `${call.method} ${call.path} ${call.status}`).join(', ')}; 默认平台 ${status.defaultProvider}`,
+      [await shot(`settings-${provider}-saved`)],
+    );
+    if (provider === 'cloudflare')
+      check(
+        'A6',
+        '9',
+        'Cloudflare 粘贴 API Token 后自动读取账号并填好 Account ID，错误 Token 时提示手动填写',
+        accountLookup.value === fakeCredentials.cloudflare.accountId &&
+          accountLookup.hint.includes('已读出账号「Harness test account」') &&
+          badAccountHint.includes('没能自动读取账号') &&
+          calls.some(
+            (call) =>
+              call.method === 'GET' && Boolean(call.path?.startsWith('/client/v4/accounts')),
+          ),
+        `正确 Token：${accountLookup.hint}（${accountLookup.value}）; 错误 Token：${badAccountHint}`,
+        [],
+      );
+  }
+  const status = await app.invoke<{ defaultProvider: string | null }>('deploy:credentials');
+  check(
+    'A3',
+    '9',
+    '第一个保存的平台自动成为默认平台',
+    status.defaultProvider === 'cloudflare',
+    `默认平台 ${status.defaultProvider}`,
+    [],
+  );
+}
+
+async function setDefault(provider: string | null) {
+  await openSettings();
+  await app.click('默认发布平台', true);
+  await sleep(400);
+  const label = provider ? names[provider as keyof typeof names] : '不指定';
+  const point = await app.evaluate<{ x: number; y: number } | null>(`
+    const option = [...document.querySelectorAll('[role=option]')].find((el) => el.innerText.trim() === ${JSON.stringify(label)});
+    if (!option) return null;
+    const r = option.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };`);
+  if (!point) throw new Error(`No default option ${label}`);
+  await app.clickAt(point.x, point.y);
+  await sleep(600);
+  return app.invoke<{ defaultProvider: string | null }>('deploy:credentials');
+}
+
+async function sendAndRead(message: string, marker: string) {
+  const count = (text: string) => text.split(marker).length - 1;
+  const seen = count(await pageText(400_000));
+  await send(message);
+  await until(async () => count(await pageText(400_000)) > seen, 30_000);
+  await sleep(500);
+  const text = await pageText(400_000);
+  return text.slice(text.lastIndexOf(marker));
+}
+
+async function skillCases() {
+  await newChat('自动批准', []);
+  const text = await sendAndRead('#SKILL', '#SKILL 提示里');
+  const body = existsSync(join(work, 'model-requests.jsonl'))
+    ? readFileSync(join(work, 'model-requests.jsonl'), 'utf8')
+    : '';
+  const skill = text;
+  const expectations: [string, RegExp][] = [
+    ['先 site_list', /site_list/],
+    ['新建或更新由用户选择', /Do not decide for them/],
+    ['告知会公开', /public/],
+    ['未配置凭据时引导去设置', /Settings › 网站发布/],
+    ['不向用户索要 token', /Never ask the user for a token/],
+    ['单文件页面放进 staging 目录并以 index.html 为根', /staging[\s\S]*index\.html/],
+    ['不把 .html 文件当 path', /Never pass an `?\.html`? file as `?path/],
+  ];
+  const missing = expectations.filter(([, pattern]) => !pattern.test(skill)).map(([name]) => name);
+  check(
+    'H1',
+    '11',
+    'deploy-site 技能出现在提示里，read_skill 能读到，内容覆盖准备目录、先查登记、新建或更新确认、引导去设置、不索要 token',
+    skill.includes('提示里有 deploy-site') && missing.length === 0,
+    missing.length ? `缺少：${missing.join('、')}` : brief(skill, 300),
+    [await shot('skill')],
+  );
+  const description = body.match(/site_deploy[^\n]{0,3000}/)?.[0] ?? '';
+  check(
+    'H2',
+    '10',
+    'site_deploy 工具说明要求先告知会公开、先让用户在新建与更新之间选择',
+    /public|公开/i.test(description) && /site_list|siteId|update/i.test(description),
+    brief(description, 400),
+    ['model-requests.jsonl'],
+  );
+}
+
+async function permissionCases() {
+  await newChat('计划模式', ['live']);
+  const tools = await sendAndRead('#TOOLS', '#TOOLS 本轮工具');
+  const planTurn = await turn('#NEW netlify harness-plan', { name: 'plan-new' });
+  check(
+    'B1',
+    '10',
+    '计划模式不提供 site_deploy，调用失败且不触达平台',
+    /run_code 里有 site_deploy：否/.test(tools) &&
+      !planTurn.card &&
+      writes(planTurn.platform).length === 0 &&
+      !planTurn.sites.some((site) => site.name === 'harness-plan'),
+    `${brief(tools, 250)} / ${brief(planTurn.reply, 250)}`,
+    [planTurn.shot],
+  );
+
+  await newChat('请求批准', ['live']);
+  const approval = await turn('#NEW netlify harness-approval', {
+    decide: 'deny',
+    name: 'approval-deny',
+    netlify: true,
+  });
+  check(
+    'B2',
+    '10',
+    '请求批准模式发布前询问，确认信息含平台、新建、文件数、总大小',
+    /Netlify/.test(approval.card) &&
+      /新建/.test(approval.card) &&
+      /3/.test(approval.card) &&
+      /B|KB|KiB/.test(approval.card),
+    brief(approval.card, 400),
+    [approval.shot],
+  );
+  check(
+    'B3',
+    '2',
+    '拒绝后不创建平台项目，也不登记',
+    writes(approval.platform).length === 0 &&
+      !approval.sites.some((site) => site.name === 'harness-approval'),
+    `平台写请求 ${writes(approval.platform).length}; ${brief(approval.reply, 200)}`,
+    [approval.shot],
+  );
+
+  await newChat('自动批准', ['live']);
+  const auto = await turn('#NEW netlify harness-auto', {
+    decide: 'allow',
+    name: 'auto-allow',
+    netlify: true,
+  });
+  const created = auto.sites.find((site) => site.name === 'harness-auto');
+  check(
+    'B4',
+    '10',
+    '自动批准模式发布前同样询问，允许后发布成功并登记',
+    Boolean(auto.card) && Boolean(created) && /"ok"\s*:\s*true|url/.test(auto.reply),
+    `${brief(auto.card, 250)} / ${brief(auto.reply, 250)}`,
+    [auto.shot],
+  );
+  check(
+    'C10a',
+    '3',
+    '.env 与符号链接不上传，文件数 3（index.html、logo.png、about/index.html）',
+    created?.lastState.fileCount === 3 && created.lastState.ignored.some((path) => path === '.env'),
+    `fileCount ${created?.lastState.fileCount}; ignored ${JSON.stringify(created?.lastState.ignored)}`,
+    [auto.shot],
+  );
+  const update = await turn('#UPDATE netlify harness-auto', {
+    decide: 'allow',
+    name: 'auto-update',
+    netlify: true,
+  });
+  const updated = update.sites.find((site) => site.name === 'harness-auto');
+  check(
+    'B5',
+    '10',
+    '更新已登记网站时确认信息写明覆盖已有站点',
+    /覆盖|更新/.test(update.card) &&
+      updated?.id === created?.id &&
+      updated?.updatedAt !== created?.updatedAt,
+    `${brief(update.card, 300)} / 登记 ${updated?.id === created?.id ? '同一条' : '不同'}`,
+    [update.shot],
+  );
+  const del = await turn('#DELETE netlify harness-auto', { decide: 'allow', name: 'auto-delete' });
+  check(
+    'B6',
+    '2',
+    '自动批准模式下 site_delete 的行为（记录：是否询问）',
+    !del.sites.some((site) => site.name === 'harness-auto'),
+    `${del.card ? '询问了' : '没有询问'}; ${brief(del.reply, 250)}; 平台 ${del.platform.map((entry) => `${entry.method} ${entry.path} ${entry.status}`).join(', ')}`,
+    [del.shot],
+  );
+
+  const secret = await turn('#NEW netlify harness-secret live-secret', {
+    decide: 'deny',
+    name: 'secret-auto',
+  });
+  check(
+    'D1',
+    '4',
+    '自动批准模式下敏感内容让确认标题写明疑似敏感，并列出文件与规则',
+    /敏感/.test(secret.card) && /github-pat/.test(secret.card) && /index\.html/.test(secret.card),
+    brief(secret.card, 300),
+    [secret.shot],
+  );
+
+  await newChat('完全访问', ['live']);
+  const fullClean = await turn('#NEW netlify harness-full', { name: 'full-clean', netlify: true });
+  check(
+    'B7',
+    '10',
+    '完全访问模式下干净目录直接发布，不询问',
+    !fullClean.card && fullClean.sites.some((site) => site.name === 'harness-full'),
+    brief(fullClean.reply, 300),
+    [fullClean.shot],
+  );
+  const fullSecret = await turn('#NEW netlify harness-full-secret live-secret', {
+    decide: 'allow',
+    name: 'full-secret',
+    netlify: true,
+  });
+  const secretSite = fullSecret.sites.find((site) => site.name === 'harness-full-secret');
+  check(
+    'D2',
+    '4',
+    '完全访问模式下命中敏感内容仍然询问',
+    /敏感/.test(fullSecret.card),
+    brief(fullSecret.card, 250),
+    [fullSecret.shot],
+  );
+  check(
+    'D3',
+    '4',
+    '扫描结果写入部署记录，命中内容本身不写入',
+    Boolean(secretSite?.lastState.findings.some((finding) => finding.rule === 'github-pat')) &&
+      !JSON.stringify(secretSite ?? {}).includes(fakeGithubToken),
+    JSON.stringify(secretSite?.lastState.findings ?? null),
+    [fullSecret.shot],
+  );
+}
+
+async function directoryCases() {
+  await newChat('自动批准', ['live', 'rules']);
+  const source = treeHash(join(chatFolder, 'live-site'));
+  const rejected: [string, string, string, RegExp][] = [
+    ['C1', '.html 文件不能当 path', 'live-site/index.html', /不能是 \.html 文件/],
+    ['C2', '工作区外的绝对路径被拒绝', '/etc', /不在当前工作区内/],
+    ['C3', 'path 是符号链接时被拒绝', 'r-link', /不能是符号链接/],
+    ['C4', '不存在的目录被拒绝', 'r-missing', /目录不存在/],
+    ['C5', 'path 是文件时被拒绝', 'r-file.txt', /不是目录/],
+    ['C6', '经符号链接指到工作区外的目录被拒绝', 'r-escape/site', /不在当前工作区内/],
+    ['C7', '根目录没有 index.html 时被拒绝', 'r-noindex', /必须有 index\.html/],
+    ['C8', '根 index.html 是目录时被拒绝', 'r-index-dir', /必须有 index\.html/],
+    ['C9', '根 index.html 是符号链接时被拒绝', 'r-index-link', /必须有 index\.html/],
+  ];
+  for (const [id, requirement, path, pattern] of rejected) {
+    const result = await turn(`#NEW netlify harness-${id.toLowerCase()} ${path}`, {
+      name: `dir-${id}`,
+    });
+    check(
+      id,
+      '3',
+      requirement,
+      pattern.test(result.reply) &&
+        !result.card &&
+        writes(result.platform).length === 0 &&
+        !result.sites.some((site) => site.name === `harness-${id.toLowerCase()}`),
+      brief(result.reply, 250),
+      [result.shot],
+    );
+  }
+  const ignored = await turn('#NEW netlify harness-ignored r-ignored', {
+    decide: 'allow',
+    name: 'dir-ignored',
+    netlify: true,
+  });
+  const site = ignored.sites.find((item) => item.name === 'harness-ignored');
+  const state = JSON.stringify(platformStateNow().netlify ?? {});
+  check(
+    'C10',
+    '3',
+    '忽略 .git、node_modules、.DS_Store、.env*，跳过符号链接，子目录用 POSIX 路径',
+    site?.lastState.fileCount === 2 &&
+      ['.git', 'node_modules', '.DS_Store', '.env', '.env.local', 'sub/.env.production'].every(
+        (path) => site.lastState.ignored.includes(path),
+      ) &&
+      state.includes('sub/dir/page.html') &&
+      !state.includes('inner-link') &&
+      !state.includes('outer-link'),
+    `fileCount ${site?.lastState.fileCount}; ignored ${JSON.stringify(site?.lastState.ignored)}; card ${brief(ignored.card, 200)}`,
+    [ignored.shot],
+  );
+  const hash = await turn('#NEW netlify harness-hash r-netlify-hash', { name: 'dir-hash' });
+  check(
+    'C11',
+    '3',
+    'Netlify 预检拒绝路径里带 # 的文件',
+    /不接受路径里含 # 或 \?/.test(hash.reply) && writes(hash.platform).length === 0,
+    brief(hash.reply, 200),
+    [hash.shot],
+  );
+  check(
+    'C12',
+    '3',
+    '发布不修改用户源目录',
+    treeHash(join(chatFolder, 'live-site')) === source,
+    '发布前后 live-site 的文件列表、大小与修改时间一致',
+    [],
+  );
+}
+
+async function limitCases() {
+  await newChat('自动批准', ['limits']);
+  const cases: [string, string, string, string, RegExp][] = [
+    ['C13', 'Cloudflare 单文件超过 25 MiB 被拒绝', 'cloudflare', 'l-cf-big', /单文件上限 25 MiB/],
+    ['C14', 'Vercel 超过 15,000 个文件被拒绝', 'vercel', 'l-vercel-15001', /超过该平台上限 15000/],
+    ['C15', '超过 20,000 个文件被拒绝', 'netlify', 'l-common-20001', /文件数超过上限 20000/],
+    ['C16', '总大小超过 200 MiB 被拒绝', 'netlify', 'l-total-201mib', /总大小超过上限 200 MiB/],
+  ];
+  for (const [id, requirement, provider, path, pattern] of cases) {
+    const result = await turn(`#NEW ${provider} harness-${id.toLowerCase()} ${path}`, {
+      name: `limit-${id}`,
+      timeout: 120_000,
+    });
+    check(
+      id,
+      '3',
+      requirement,
+      pattern.test(result.reply) && !result.card && writes(result.platform).length === 0,
+      brief(result.reply, 200),
+      [result.shot],
+    );
+  }
+  const soft = await turn('#NEW vercel harness-soft l-vercel-soft', {
+    decide: 'deny',
+    name: 'limit-soft',
+    timeout: 120_000,
+  });
+  check(
+    'C17',
+    '7',
+    'Vercel 总大小超过 100 MB 时确认里提示 Hobby 上传上限',
+    /100 MB/.test(soft.card),
+    brief(soft.card, 300),
+    [soft.shot],
+  );
+}
+
+async function platformCases() {
+  await newChat('完全访问', ['live']);
+  for (const provider of providers) {
+    const name = `harness-${provider}`;
+    const first = await turn(`#NEW ${provider} ${name}`, {
+      name: `${provider}-new`,
+      netlify: provider === 'netlify',
+      timeout: 90_000,
+    });
+    const site = first.sites.find((item) => item.name === name && item.provider === provider);
+    const projects = JSON.stringify(platformStateNow()[provider] ?? {});
+    check(
+      `E1-${provider}`,
+      String({ cloudflare: 5, netlify: 6, vercel: 7, edgeone: 8 }[provider]),
+      `${names[provider]} 首次发布：平台建项目、上传 3 个文件、登记网址`,
+      Boolean(site?.url) && site?.lastState.fileCount === 3 && projects.includes(name),
+      `${site?.url ?? '无登记'}; 平台 ${callList(first.platform)}; ${brief(first.reply, 200)}`,
+      [first.shot],
+    );
+    const second = await turn(`#UPDATE ${provider} ${name}`, {
+      name: `${provider}-update`,
+      netlify: provider === 'netlify',
+      timeout: 90_000,
+    });
+    const again = second.sites.find((item) => item.name === name && item.provider === provider);
+    check(
+      `E2-${provider}`,
+      String({ cloudflare: 5, netlify: 6, vercel: 7, edgeone: 8 }[provider]),
+      `${names[provider]} 原地更新：同一登记、同一平台项目、新部署`,
+      Boolean(again) &&
+        again?.id === site?.id &&
+        again?.updatedAt !== site?.updatedAt &&
+        writes(second.platform).length > 0,
+      `平台 ${callList(second.platform)}; ${brief(second.reply, 200)}`,
+      [second.shot],
+    );
+    const clash = await turn(`#NEW ${provider} already-there`, { name: `${provider}-clash` });
+    check(
+      `F1-${provider}`,
+      '15',
+      `${names[provider]} 站点名冲突：账号里已有同名项目时拒绝新建`,
+      /已有名为 already-there 的项目/.test(clash.reply) && writes(clash.platform).length === 0,
+      brief(clash.reply, 250),
+      [clash.shot],
+    );
+    for (const [id, failure, retryable] of [
+      ['F2', 'badtoken', false],
+      ['F3', 'quota', provider !== 'edgeone'],
+      ['F4', 'server', true],
+    ] as const) {
+      const result = await turn(`#NEW ${provider} err-${failure}-${provider}`, {
+        name: `${provider}-${failure}`,
+        netlify: provider === 'netlify',
+        timeout: 90_000,
+      });
+      const flag = result.reply.match(/"retryable"\s*:\s*(true|false)/)?.[1];
+      check(
+        `${id}-${provider}`,
+        '15',
+        `${names[provider]} ${{ badtoken: 'Token 失效', quota: '超额', server: '平台故障' }[failure]}：原样透出平台原因并标注是否可重试`,
+        flag === String(retryable) &&
+          !result.sites.some((item) => item.name === `err-${failure}-${provider}`),
+        `retryable=${flag ?? '未给出'}（期望 ${retryable}）; ${brief(result.reply, 300)}`,
+        [result.shot],
+      );
+    }
+  }
+  const timeout = await turn('#NEW vercel err-timeout-vercel', {
+    name: 'vercel-timeout',
+    timeout: 400_000,
+  });
+  check(
+    'F5-vercel',
+    '15',
+    'Vercel 超时：请求超时后报错并标注可重试',
+    /"retryable"\s*:\s*true/.test(timeout.reply) &&
+      !timeout.sites.some((item) => item.name === 'err-timeout-vercel'),
+    brief(timeout.reply, 300),
+    [timeout.shot],
+  );
+}
+
+async function defaultCases() {
+  const status = await setDefault('vercel');
+  await newChat('完全访问', ['live']);
+  const result = await turn('#NEW default harness-default', { name: 'default-provider' });
+  const site = result.sites.find((item) => item.name === 'harness-default');
+  check(
+    'A4',
+    '9',
+    '不指定平台时用默认平台（设为 Vercel）',
+    status.defaultProvider === 'vercel' && site?.provider === 'vercel',
+    `默认 ${status.defaultProvider}; 登记平台 ${site?.provider}`,
+    [result.shot],
+  );
+}
+
+async function pageCases() {
+  await app.click('网站', true);
+  await sleep(1200);
+  const listed = await sites();
+  const text = await pageText(20_000);
+  const missing = listed.filter((site) => !text.includes(site.name)).map((site) => site.name);
+  check(
+    'G1',
+    '12',
+    '「网站」页面列出所有登记的网站：名称、平台、网址、最近部署',
+    missing.length === 0 &&
+      listed.every((site) => text.includes(site.url.replace(/^https:\/\//, ''))),
+    `登记 ${listed.length} 个; 页面缺少 ${missing.join(', ') || '无'}`,
+    [await shot('sites-page')],
+  );
+  const leaked = [
+    'harness-plan',
+    'harness-approval',
+    'harness-c1',
+    'err-quota-netlify',
+    'already-there',
+  ].filter((name) => text.includes(name));
+  check(
+    'G2',
+    '2',
+    '失败、被拒绝或预检未通过的发布不出现在「网站」页面',
+    leaked.length === 0,
+    leaked.length ? `出现了 ${leaked.join(', ')}` : '没有出现',
+    [],
+  );
+  const target = listed.find((site) => site.name === 'harness-netlify');
+  if (target) {
+    await rowButton(target.name, '复制链接');
+    const toast = await until(async () => {
+      const value = await pageText(3000);
+      return value.includes('已复制链接') || value.includes('复制失败') ? value : null;
+    }, 5000);
+    const clipboard = await app.evaluate<string>(
+      'return await navigator.clipboard.readText().catch(() => "")',
+    );
+    check(
+      'G3',
+      '12',
+      '复制链接显示中文提示，不出现英文报错',
+      Boolean(toast?.includes('已复制链接')) && !/Document is not focused/.test(toast ?? ''),
+      `${brief(toast?.slice(-200) ?? '无提示', 150)}; 剪贴板 ${clipboard || '读不到'}`,
+      [await shot('copy-link')],
+    );
+    const before = platformLines().length;
+    await waitNetlifySlot();
+    netlifyDeploys.push(Date.now());
+    await rowButton(target.name, '更新');
+    const preview = await until(
+      async () => ((await app.find('确认发布')).length ? pageText(4000) : null),
+      15_000,
+    );
+    const previewShot = await shot('page-update-preview');
+    await app.click('确认发布', true);
+    await until(async () => !(await app.find('确认发布')).length, 30_000);
+    await sleep(800);
+    const after = (await sites()).find((site) => site.id === target.id);
+    check(
+      'G4',
+      '12',
+      '「网站」页面的更新：先预览文件数和大小，确认后原地重新发布',
+      Boolean(preview) &&
+        after?.updatedAt !== target.updatedAt &&
+        writes(platformLines().slice(before)).length > 0,
+      brief(preview?.slice(-300) ?? '没有预览', 250),
+      [previewShot, await shot('page-update-done')],
+    );
+  }
+  const removable = listed.find((site) => site.name === 'harness-cloudflare');
+  if (removable) {
+    const before = platformLines().length;
+    await rowButton(removable.name, '删除');
+    const dialog = await until(
+      async () => ((await app.find('删除')).length > 1 ? pageText(4000) : null),
+      5000,
+    );
+    const dialogShot = await shot('page-delete-dialog');
+    await confirmDelete();
+    await until(async () => !(await sites()).some((site) => site.id === removable.id), 30_000);
+    const calls = platformLines().slice(before);
+    const remaining = JSON.stringify(platformStateNow().cloudflare ?? {});
+    check(
+      'E3-cloudflare',
+      '5',
+      'Cloudflare 删除：「网站」页面删除后平台项目与登记都没了',
+      !(await sites()).some((site) => site.id === removable.id) &&
+        calls.some((call) => call.method === 'DELETE') &&
+        !remaining.includes('harness-cloudflare'),
+      `${brief(dialog?.slice(-200) ?? '', 150)}; 平台 ${calls.map((call) => `${call.method} ${call.path} ${call.status}`).join(', ')}`,
+      [dialogShot, await shot('page-delete-done')],
+    );
+  }
+  for (const provider of ['netlify', 'vercel', 'edgeone'] as const) {
+    const site = (await sites()).find((item) => item.name === `harness-${provider}`);
+    if (!site) continue;
+    const before = platformLines().length;
+    await rowButton(site.name, '删除');
+    await sleep(600);
+    await confirmDelete();
+    await until(async () => !(await sites()).some((item) => item.id === site.id), 30_000);
+    const calls = platformLines().slice(before);
+    check(
+      `E3-${provider}`,
+      String({ netlify: 6, vercel: 7, edgeone: 8 }[provider]),
+      `${names[provider]} 删除：平台项目与登记都没了`,
+      !(await sites()).some((item) => item.id === site.id) &&
+        calls.some((call) => call.method === 'DELETE' || call.method === 'POST') &&
+        !JSON.stringify(platformStateNow()[provider] ?? {}).includes(`harness-${provider}"`),
+      calls.map((call) => `${call.method} ${call.path} ${call.status}`).join(', '),
+      [await shot(`page-delete-${provider}`)],
+    );
+  }
+}
+
+async function rowButton(name: string, label: string) {
+  const point = await app.evaluate<{ x: number; y: number } | null>(`
+    const rows = [...document.querySelectorAll('li, article, tr, [role=listitem], div')].filter((el) => el.innerText.includes(${JSON.stringify(name)}) && [...el.querySelectorAll('button')].some((b) => b.innerText.trim() === ${JSON.stringify(label)} || b.getAttribute('aria-label') === ${JSON.stringify(label)}));
+    rows.sort((a, b) => a.innerText.length - b.innerText.length);
+    const button = rows[0] && [...rows[0].querySelectorAll('button')].find((b) => b.innerText.trim() === ${JSON.stringify(label)} || b.getAttribute('aria-label') === ${JSON.stringify(label)});
+    if (!button) return null;
+    button.scrollIntoView({ block: 'center' });
+    const r = button.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };`);
+  if (!point) throw new Error(`No ${label} for ${name}`);
+  await app.clickAt(point.x, point.y);
+  await sleep(500);
+}
+
+async function confirmDelete() {
+  const point = await app.evaluate<{ x: number; y: number } | null>(`
+    const dialog = document.querySelector('[role=dialog], [role=alertdialog]');
+    const button = dialog && [...dialog.querySelectorAll('button')].filter((b) => /删除|移除/.test(b.innerText) && !/取消/.test(b.innerText)).at(-1);
+    if (!button) return null;
+    const r = button.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };`);
+  if (!point) throw new Error('No delete confirmation');
+  await app.clickAt(point.x, point.y);
+}
+
+async function missingCredentialCases() {
+  const site = (await sites()).find((item) => item.provider === 'vercel');
+  if (!site) return;
+  await openSettings();
+  await clickButtonIn('[data-setting-id="sites-credential-vercel"]', '移除');
+  await sleep(500);
+  const confirm = await pageText(3000);
+  const point = await app.evaluate<{ x: number; y: number } | null>(`
+    const dialog = document.querySelector('[role=dialog], [role=alertdialog]');
+    const button = dialog && [...dialog.querySelectorAll('button')].filter((b) => /移除/.test(b.innerText)).at(-1);
+    if (!button) return null;
+    const r = button.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };`);
+  if (point) await app.clickAt(point.x, point.y);
+  await sleep(800);
+  const status = await app.invoke<{
+    configured: Record<string, boolean>;
+    defaultProvider: string | null;
+  }>('deploy:credentials');
+  check(
+    'A5',
+    '9',
+    '在设置里移除凭据；移除默认平台后默认回到不指定',
+    !status.configured.vercel && status.defaultProvider === null,
+    `${brief(confirm.slice(-250), 200)}; 默认 ${status.defaultProvider}`,
+    [await shot('settings-removed-vercel')],
+  );
+  await app.click('网站', true);
+  await sleep(1000);
+  await rowButton(site.name, '更新');
+  await sleep(1200);
+  const update = await pageText(3000);
+  const updateShot = await shot('page-update-no-credential');
+  const hasButton = (await app.find('打开网站发布设置')).length > 0;
+  check(
+    'G5',
+    '12',
+    '平台没有凭据时「更新」弹窗用对人说的话说明原因，并有按钮打开网站发布设置',
+    /还没有 Vercel 的凭据/.test(update) && hasButton && !/请告诉用户|不要向用户索要/.test(update),
+    brief(update.slice(-300), 250),
+    [updateShot],
+  );
+  await closeDialog();
+  await app.key('Escape');
+  await sleep(400);
+  await rowButton(site.name, '删除');
+  await sleep(800);
+  const remove = await pageText(3000);
+  const removeShot = await shot('page-delete-no-credential');
+  check(
+    'G6',
+    '12',
+    '平台没有凭据时「删除」弹窗提供仅从列表移除',
+    /仅从列表移除/.test(remove) && !/请告诉用户|不要向用户索要/.test(remove),
+    brief(remove.slice(-300), 250),
+    [removeShot],
+  );
+  await app.key('Escape');
+  await sleep(400);
+  await saveAgain('vercel');
+}
+
+async function saveAgain(provider: (typeof providers)[number]) {
+  await openSettings();
+  await saveCredential(provider, fakeCredentials[provider].token);
+}
+
+async function libraryCases() {
+  await app.click('资料', true);
+  await sleep(1200);
+  const tab = await app.evaluate<{ x: number; y: number } | null>(`
+    const el = [...document.querySelectorAll('button, [role=tab], [role=radio]')].find((item) => item.innerText.trim() === '网站');
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };`);
+  if (tab) await app.clickAt(tab.x, tab.y);
+  await sleep(1200);
+  const text = await pageText(20_000);
+  const listed = await sites();
+  check(
+    'G7',
+    '13',
+    '资料「网站」子项只显示登记的网站，不把本地 .html 收进来',
+    Boolean(tab) &&
+      listed.every((site) => text.includes(site.name)) &&
+      !/index\.html/.test(text.slice(text.indexOf('网站'))),
+    `登记 ${listed.map((site) => site.name).join(', ')}`,
+    [await shot('library-sites')],
+  );
+}
+
+async function reviewCases() {
+  const project = await app.invoke<{ id: string; path?: string }>('workspace:create', {
+    parentId: null,
+    name: 'harness-review',
+    kind: 'project',
+  });
+  const path = project.path ?? '';
+  if (!path) {
+    check('B8', '10', '只读审查拒绝 site_deploy', false, '无法创建测试项目', []);
+    return;
+  }
+  execFileSync('git', ['init', '-q'], { cwd: path });
+  execFileSync(
+    'git',
+    [
+      '-c',
+      'user.name=harness',
+      '-c',
+      'user.email=harness@example.invalid',
+      'commit',
+      '-q',
+      '--allow-empty',
+      '-m',
+      'start',
+    ],
+    { cwd: path },
+  );
+  mkdirSync(join(path, 'site'), { recursive: true });
+  writeFileSync(join(path, 'site', 'index.html'), '<!doctype html><p>review</p>\n');
+  check(
+    'B8-setup',
+    '10',
+    '准备只读审查用的 Git 项目',
+    true,
+    `项目 ${path}（需要在界面里打开它并发送 /代码审查）`,
+    [],
+  );
+}
+
+async function leakCases() {
+  const secrets = [
+    ...Object.values(fakeCredentials).map((value) => value.token),
+    fakeCredentials.cloudflare.accountId,
+  ];
+  const files: string[] = [];
+  const walk = (path: string) => {
+    for (const name of readdirSync(path)) {
+      const full = join(path, name);
+      const info = statSync(full, { throwIfNoEntry: false });
+      if (!info) continue;
+      if (info.isDirectory()) {
+        if (name !== 'chat-sessions') walk(full);
+      } else if (info.size < 200 * 1024 * 1024) files.push(full);
+    }
+  };
+  walk(home);
+  for (const name of readdirSync(work)) {
+    const full = join(work, name);
+    if (statSync(full).isFile()) files.push(full);
+  }
+  const hits: string[] = [];
+  for (const file of files) {
+    const content = readFileSync(file);
+    for (const secret of secrets)
+      if (content.includes(secret)) hits.push(`${relative(work, file)} 含 ${secret.slice(0, 6)}…`);
+  }
+  check(
+    'I1',
+    '9',
+    '凭据不出现在模型请求、会话记录、应用数据或日志里（扫描整个测试目录）',
+    hits.length === 0,
+    hits.length ? hits.join('; ') : `扫描 ${files.length} 个文件，没有命中`,
+    ['model-requests.jsonl', 'platform.log', 'profile/'],
+  );
+  const tokenHits = files.filter(
+    (file) => !file.includes('chat-sessions') && readFileSync(file).includes(fakeGithubToken),
+  );
+  check(
+    'D4',
+    '4',
+    '敏感扫描命中的内容不写进日志、会话或模型请求',
+    tokenHits.length === 0,
+    tokenHits.length ? tokenHits.map((file) => relative(work, file)).join('; ') : '没有命中',
+    [],
+  );
+}
+
+async function main() {
+  app = await connect();
+  if ((await pageText(2000)).includes('跳过')) {
+    await app.click('跳过', true);
+    await sleep(800);
+  }
+  if ((await app.find('完成配置')).length) {
+    await app.click('完成配置', true);
+    await sleep(800);
+  }
+  const groups: [string, () => Promise<void>][] = [
+    ['A', credentialCases],
+    ['H', skillCases],
+    ['B', permissionCases],
+    ['C', directoryCases],
+    ['L', limitCases],
+    ['E', platformCases],
+    ['D', defaultCases],
+    ['G', pageCases],
+    ['M', missingCredentialCases],
+    ['R', libraryCases],
+    ['V', reviewCases],
+    ['I', leakCases],
+  ];
+  for (const [prefix, run] of groups) {
+    if (!want(prefix)) continue;
+    try {
+      await run();
+    } catch (error) {
+      check(`${prefix}-error`, '-', `第 ${prefix} 组运行出错`, false, String(error), [
+        await shot(`${prefix}-error`),
+      ]);
+    }
+  }
+  writeReport();
+  app.close();
+  console.log(`Report: ${join(out, 'results.md')}`);
+}
+
+await main();
