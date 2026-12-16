@@ -233,3 +233,6 @@ export const cloudflare: Adapter<Cloudflare> = {
     }
   },
 };
+
+export { api as cloudflareApi, base as cloudflareBase, unwrap as unwrapCloudflare };
+export type { Envelope as CloudflareEnvelope };

@@ -32,10 +32,12 @@ export const guides: Record<SiteProvider, Guide> = {
     permissions: [
       { name: 'Workers 脚本 · 编辑', need: '必需', why: '上传、更新和删除网站。' },
       { name: '帐户设置 · 读取', need: '可选', why: '只用来自动读出 Account ID，不加就手动填。' },
+      { name: '区域 · 读取', need: '绑定域名时', why: '查出账号里有哪些域名可以绑。' },
+      { name: 'Workers 路由 · 编辑', need: '绑定域名时', why: '把选中的域名绑到网站上。' },
     ],
     steps: [
       '点上面的按钮，「创建令牌」页面已填好令牌名称，并勾好 Workers 脚本「编辑」和帐户设置「读取」。',
-      '「策略」保持「包括」「所有帐户」，「令牌过期时间」按需选，其他不用改。',
+      '「策略」保持「包括」「所有帐户」，「令牌过期时间」按需选。要绑自定义域名，再加「区域 › 区域 › 读取」和「区域 › Workers 路由 › 编辑」，「区域资源」选「所有区域」。',
       '拉到底点「继续以显示摘要」，再点「创建令牌」，复制令牌（只显示一次）粘贴到下面。',
     ],
     access: 'workers.dev 网址默认公开，任何人都能打开。',
@@ -78,7 +80,7 @@ export const guides: Record<SiteProvider, Guide> = {
       '复制 Token（只显示一次），粘贴到下面。',
     ],
     access:
-      '正式域名（如 项目名.vercel.app）任何人都能打开。带随机后缀的部署地址默认开着 Deployment Protection，要登录 Vercel 才能看。分享时用正式域名，不用改这个设置。',
+      '正式域名（如 项目名.vercel.app）任何人都能打开，带随机后缀的部署地址要登录 Vercel，分享用正式域名。团队的 Deployment Protection 选了 All Deployments 的话正式域名也要登录，改回 Standard Protection 就行。',
   },
   edgeone: {
     summary: '在国际站 Makers 控制台的 API Token 页创建，中国站的 Token 不能用。',

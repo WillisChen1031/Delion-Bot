@@ -21,6 +21,7 @@ import { StatusPill } from '../../../ui/StatusPill';
 import { showToast } from '../../../ui/Toast';
 import { providerNames, type DeployedSite, type SiteAccess } from '../contract';
 import { deployClient, sitesKey, useCredentialStatus, useSites } from './client';
+import { DomainDialog } from './DomainDialog';
 
 const dateFormat = new Intl.DateTimeFormat('zh-CN', {
   year: 'numeric',
@@ -119,6 +120,7 @@ export function SiteList({
   const sites = useSites();
   const [updating, setUpdating] = useState<DeployedSite | null>(null);
   const [removing, setRemoving] = useState<DeployedSite | null>(null);
+  const [domains, setDomains] = useState<DeployedSite | null>(null);
   if (sites.error) return <ErrorText>{errorMessage(sites.error)}</ErrorText>;
   if (!sites.data) return null;
   if (!sites.data.length)
@@ -146,6 +148,7 @@ export function SiteList({
         {shown.map((site) => (
           <li key={site.id}>
             <SiteRow
+              onDomains={() => setDomains(site)}
               onRemove={() => setRemoving(site)}
               onUpdate={() => setUpdating(site)}
               site={site}
@@ -161,6 +164,7 @@ export function SiteList({
         />
       )}
       {removing && <RemoveDialog onClose={() => setRemoving(null)} site={removing} />}
+      {domains && <DomainDialog onClose={() => setDomains(null)} site={domains} />}
     </>
   );
 }
@@ -168,10 +172,12 @@ export function SiteList({
 function SiteRow({
   site,
   onUpdate,
+  onDomains,
   onRemove,
 }: {
   site: DeployedSite;
   onUpdate: () => void;
+  onDomains: () => void;
   onRemove: () => void;
 }) {
   const state = site.lastState;
@@ -257,6 +263,9 @@ function SiteRow({
         </Button>
         <Button onClick={onUpdate} size="sm" variant="secondary">
           更新
+        </Button>
+        <Button onClick={onDomains} size="sm" variant="secondary">
+          自定义域名
         </Button>
         <Button onClick={onRemove} size="sm" variant="ghost">
           删除

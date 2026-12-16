@@ -139,6 +139,54 @@ const link = z.object({ url: z.string(), expiresAt: z.iso.datetime().nullable() 
 
 export type SiteLink = z.infer<typeof link>;
 
+export const domainName = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .transform((value) => value.replace(/^https?:\/\//, '').replace(/[/.]+$/, ''))
+  .pipe(
+    z
+      .string()
+      .regex(
+        /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})$/,
+        '域名格式不对，例如 blog.example.com。',
+      ),
+  );
+
+const dnsRecord = z.object({ type: z.string(), name: z.string(), value: z.string() });
+
+export type DnsRecord = z.infer<typeof dnsRecord>;
+
+export const domainStates = ['active', 'pending', 'failed'] as const;
+
+const domainBinding = z.object({
+  domain: z.string(),
+  state: z.enum(domainStates),
+  records: z.array(dnsRecord),
+  note: z.string(),
+});
+
+export type DomainBinding = z.infer<typeof domainBinding>;
+
+const domainChoice = z.object({
+  domain: z.string(),
+  listedBy: siteProvider,
+  dnsHere: z.boolean(),
+  binding: z.enum(['auto', 'manual', 'unsupported']),
+  note: z.string(),
+});
+
+export type DomainChoice = z.infer<typeof domainChoice>;
+
+const domainOptions = z.object({
+  bound: z.array(domainBinding),
+  choices: z.array(domainChoice),
+  rules: z.array(z.string()),
+  lookupErrors: z.array(z.object({ provider: siteProvider, message: z.string() })),
+});
+
+export type DomainOptions = z.infer<typeof domainOptions>;
+
 export const deployContract = defineContract(
   'deploy',
   {
@@ -151,6 +199,12 @@ export const deployContract = defineContract(
     redeploy: { input: z.uuid(), output: siteSchema },
     copyLink: { input: z.uuid(), output: link },
     openPreview: { input: z.uuid(), output: link },
+    domainOptions: { input: z.uuid(), output: domainOptions },
+    bindDomain: {
+      input: z.object({ id: z.uuid(), domain: domainName }),
+      output: domainBinding,
+    },
+    domainStatus: { input: z.uuid(), output: z.array(domainBinding) },
     credentials: { input: z.undefined(), output: credentialStatus },
     saveCredential: { input: credentialInput, output: savedCredential },
     removeCredential: { input: siteProvider, output: credentialStatus },

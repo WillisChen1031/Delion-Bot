@@ -211,7 +211,7 @@ export const netlify: Adapter<Netlify> = {
     return {
       projectRef: site.id,
       name: latest.name ?? request.name,
-      url: latest.ssl_url ?? latest.url ?? site.ssl_url ?? '',
+      url: `https://${latest.name ?? site.name}.netlify.app`,
       customDomain: latest.custom_domain ?? null,
       deployId: deploy.id,
     };
@@ -232,3 +232,5 @@ export const netlify: Adapter<Netlify> = {
     }
   },
 };
+
+export { base as netlifyBase, endpoint as netlifyEndpoint, headers as netlifyHeaders };

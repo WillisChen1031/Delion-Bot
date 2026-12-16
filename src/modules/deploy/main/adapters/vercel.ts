@@ -258,3 +258,5 @@ export const vercel: Adapter<Vercel> = {
     }
   },
 };
+
+export { auth as vercelAuth, endpoint as vercelEndpoint, url as vercelUrl };

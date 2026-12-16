@@ -36,7 +36,7 @@ describe('deploy', () => {
       .on('GET', `${api}/sites/site-1`, {
         id: 'site-1',
         name: 'my-site',
-        ssl_url: 'https://my-site.netlify.app',
+        ssl_url: 'https://www.example.test',
         custom_domain: 'www.example.test',
       });
     const run = context();

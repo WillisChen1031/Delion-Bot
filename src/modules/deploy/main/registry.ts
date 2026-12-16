@@ -143,6 +143,12 @@ export function recordDeployment(deployment: Deployment): DeployedSite {
   return getSite(id);
 }
 
+export function setCustomDomain(id: string, domain: string | null): void {
+  if (findSite(id)?.customDomain === domain) return;
+  database().prepare('UPDATE deployed_sites SET custom_domain=? WHERE id=?').run(domain, id);
+  emit(deployContract, 'sites', undefined);
+}
+
 export function forgetSite(id: string): void {
   database().prepare('DELETE FROM deployed_sites WHERE id=?').run(id);
   emit(deployContract, 'sites', undefined);

@@ -327,3 +327,6 @@ const edgeoneAdapter = (site: Site): Adapter<EdgeOne> => ({
 
 export const edgeone = edgeoneAdapter('global');
 export const edgeoneChina = edgeoneAdapter('china');
+
+export { call as edgeoneCall, providers as edgeoneProviders };
+export type { Site as EdgeOneSite };

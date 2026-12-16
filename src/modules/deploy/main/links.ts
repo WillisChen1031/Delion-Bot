@@ -3,6 +3,7 @@ import { edgeonePreviewLink } from './adapters/edgeone';
 import { credentialFor } from './credentials';
 
 export async function visitorLink(site: DeployedSite, signal: AbortSignal): Promise<SiteLink> {
+  if (site.customDomain) return { url: `https://${site.customDomain}`, expiresAt: null };
   if (
     site.lastState.access?.kind === 'preview' &&
     (site.provider === 'edgeone' || site.provider === 'edgeone-china')

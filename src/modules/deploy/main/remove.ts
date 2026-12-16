@@ -33,7 +33,7 @@ export async function removeSite(
       message:
         remote === 'missing'
           ? `${providerNames[site.provider]} 上已经没有这个项目，已移除本机登记。`
-          : `已从 ${providerNames[site.provider]} 删除 ${site.name}，并移除本机登记。`,
+          : `已从 ${providerNames[site.provider]} 删除 ${site.name}，并移除本机登记。${site.customDomain ? `如果为 ${site.customDomain} 手动添加过解析记录，记得到 DNS 服务商那里删掉。` : ''}`,
     };
   } catch (error) {
     return failureOutcome(error, site.provider, 'remove');

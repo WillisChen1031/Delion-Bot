@@ -94,12 +94,12 @@ const vercelTeam: PermissionGap = {
   required: true,
 };
 
-const vercelProtected: PermissionGap = {
+const vercelProtected = (setting: string): PermissionGap => ({
   name: permissionNames.vercelProtection,
   need: '公开访问时',
-  why: '团队给新项目默认保护全部部署，访客要先登录 Vercel 或输入密码才能打开网站。想公开访问，把团队设置里的 Deployment Protection 改成 Standard Protection。',
+  why: `团队给新项目默认选了 All Deployments，正式域名也要登录 Vercel 或输入密码才能打开。想公开访问，到团队 Settings › Deployment Protection › Settings，把 ${setting} 改成 Standard Protection。`,
   required: false,
-};
+});
 
 const vercelRole = (role: string): PermissionGap => ({
   name: permissionNames.vercelRole,
@@ -242,10 +242,11 @@ function vercelTeamGaps(team: VercelTeam | null | undefined): PermissionGap[] {
         .filter((grant) => !granted.has(grant))
         .map((grant) => vercelGrants[grant]!(roleName));
   const defaults = team?.defaultDeploymentProtection;
-  const protectsAll = [defaults?.ssoProtection, defaults?.passwordProtection].some(
-    (protection) => protection?.deploymentType === 'all',
-  );
-  return protectsAll ? [...gaps, vercelProtected] : gaps;
+  const settings = [
+    defaults?.ssoProtection?.deploymentType === 'all' && 'Vercel Authentication',
+    defaults?.passwordProtection?.deploymentType === 'all' && 'Password Protection',
+  ].filter(Boolean);
+  return settings.length ? [...gaps, vercelProtected(settings.join(' 和 '))] : gaps;
 }
 
 async function vercelGaps(

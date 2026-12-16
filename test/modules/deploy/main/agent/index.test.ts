@@ -68,3 +68,24 @@ it('refuses to build a card for an unknown or malformed site id', () => {
   expect(() => card('6f1c1d36-1f1e-4a49-9d1c-8a2b7a3e5c11')).toThrow(ToolError);
   expect(() => card('nope')).toThrow();
 });
+
+it('asks before binding a domain and adds the filing line only for EdgeOne', () => {
+  const { effect, confirmation } = deployDomain.commands.site_domain_bind;
+  expect(effect).toBe('restrictedWrite');
+  if (!confirmation) throw new Error('site_domain_bind has no confirmation card');
+  const vercel = recordDeployment(deployment);
+  const edgeone = recordDeployment({ ...deployment, provider: 'edgeone', projectRef: 'pages-1' });
+
+  const labels = (siteId: string) =>
+    confirmation({ siteId, domain: 'https://Blog.Example.test/' }).fields.map(
+      (field) => field.label,
+    );
+
+  expect(confirmation({ siteId: vercel.id, domain: 'blog.example.test' }).fields).toContainEqual({
+    label: '域名',
+    value: 'blog.example.test',
+  });
+  expect(labels(vercel.id)).toEqual(['平台', '网站', '域名', '解析', '影响']);
+  expect(labels(edgeone.id)).toEqual(['平台', '网站', '域名', '解析', '备案', '影响']);
+  expect(() => confirmation({ siteId: vercel.id, domain: 'not a domain' })).toThrow();
+});
