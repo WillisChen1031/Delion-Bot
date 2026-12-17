@@ -19,7 +19,7 @@ interface Site {
   name: string;
   url: string;
   customDomain: string | null;
-  pendingDomain: string | null;
+  pendingDomains: { domain: string; state: string }[];
   workspaceDir: string;
   updatedAt: string;
   lastState: {
@@ -1501,7 +1501,9 @@ async function domainCases() {
         plan.pending.every((line) => lines.some((value) => value.startsWith(line))) &&
         (expected !== 'pending' ||
           (!(await sites()).find((item) => item.id === site.id)?.customDomain &&
-            (await sites()).find((item) => item.id === site.id)?.pendingDomain === plan.domain)) &&
+            (await sites())
+              .find((item) => item.id === site.id)
+              ?.pendingDomains.some((entry) => entry.domain === plan.domain) === true)) &&
         (provider === 'cloudflare' || bound.card.includes(`${plan.domain.replace(/^www\./, '')} `)),
       `状态 ${first?.state ?? '没有绑定'}; 记录 ${lines.join(' | ') || '无'}; 卡片 ${brief(bound.card.slice(bound.card.indexOf('解析')), 120)}; ${brief(bound.reply, 200)}`,
       [bound.shot],
@@ -1679,11 +1681,13 @@ async function domainPageCases() {
     '域名',
     '绑定后还在等待解析的域名：「网站」页这一行显示它和「等待解析」，网址仍是已生效的域名',
     waiting?.state === 'pending' &&
-      registered?.pendingDomain === 'shop.mine.harness.test' &&
-      registered.customDomain === 'www.vc.harness.test' &&
+      Boolean(
+        registered?.pendingDomains.some((entry) => entry.domain === 'shop.mine.harness.test'),
+      ) &&
+      registered?.customDomain === 'www.vc.harness.test' &&
       Boolean(pendingRow?.includes('等待解析')) &&
       Boolean(pendingRow && /网址\nwww\.vc\.harness\.test/.test(pendingRow)),
-    `状态 ${waiting?.state ?? '没有绑定'}; 登记 ${registered?.customDomain ?? '无'} / ${registered?.pendingDomain ?? '无'}; ${brief(pendingRow ?? (await rowText(target.name)), 240)}`,
+    `状态 ${waiting?.state ?? '没有绑定'}; 登记 ${registered?.customDomain ?? '无'} / ${registered?.pendingDomains.map((entry) => entry.domain).join('、') || '无'}; ${brief(pendingRow ?? (await rowText(target.name)), 240)}`,
     [await shot('domains-row-pending')],
   );
   const removable = (await sites()).find((site) => site.name === 'harness-dom-netlify');
