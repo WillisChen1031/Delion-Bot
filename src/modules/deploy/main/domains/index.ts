@@ -113,11 +113,19 @@ async function settle(binding: PlatformBinding, signal: AbortSignal): Promise<Do
       records: [],
       note: `域名已经指向这个网站，但未登录打开时${seen.detail}，访客可能打不开。`,
     };
+  const plain = await probe(`http://${domain}/`, signal, { attempts: 1 });
+  if (plain.kind === 'public' || plain.kind === 'restricted')
+    return {
+      domain,
+      state: 'certificate',
+      records: [],
+      note: `解析已经生效：未登录打开 http://${domain} ${plain.detail}，但 https 还打不开（${seen.detail}），只差 HTTPS 证书。${binding.certificate ?? '证书一般由平台自动签发，过几分钟再查一次。'}`,
+    };
   return {
     domain,
     state: 'pending',
     records,
-    note: `${note} 现在还打不开（${seen.detail}）。解析和证书生效通常要几分钟，最长可能要 48 小时，稍后再查一次。`,
+    note: `${note} 现在还打不开（${seen.detail}）。解析和证书生效通常要几分钟，最长可能要 48 小时，稍后再查一次。${binding.certificate ?? ''}`,
   };
 }
 
@@ -157,12 +165,15 @@ async function checked(site: DeployedSite, bindings: PlatformBinding[], signal: 
   if (active) setCustomDomain(site.id, active);
   else if (!settled.some((binding) => binding.domain === site.customDomain))
     setCustomDomain(site.id, null);
-  const waiting = settled
-    .filter((binding) => binding.state === 'pending' && binding.domain !== active)
-    .map(({ domain }) => domain);
+  const waiting = settled.filter(
+    (binding) =>
+      (binding.state === 'pending' || binding.state === 'certificate') && binding.domain !== active,
+  );
+  const next = waiting.find(({ domain }) => domain === site.pendingDomain) ?? waiting[0];
   setPendingDomain(
     site.id,
-    waiting.find((domain) => domain === site.pendingDomain) ?? waiting[0] ?? null,
+    next?.domain ?? null,
+    next?.state === 'certificate' ? 'certificate' : 'pending',
   );
   return settled;
 }
@@ -422,7 +433,8 @@ export async function bindDomain(siteId: string, target: DomainTarget, signal: A
     setCustomDomain(site.id, check.domain);
     if (findSite(site.id)?.pendingDomain === check.domain) setPendingDomain(site.id, null);
   }
-  if (settled.state === 'pending') setPendingDomain(site.id, check.domain);
+  if (settled.state === 'pending' || settled.state === 'certificate')
+    setPendingDomain(site.id, check.domain, settled.state);
   if (settled.state === 'pending')
     accepted.set(site.id, [
       ...acceptedFor(site.id).filter((entry) => entry.binding.domain !== settled.domain),

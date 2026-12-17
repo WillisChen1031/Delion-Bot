@@ -19,7 +19,7 @@ import { EmptyState } from '../../../ui/EmptyState';
 import { formatBytes } from '../../../ui/format-bytes';
 import { StatusPill } from '../../../ui/StatusPill';
 import { showToast } from '../../../ui/Toast';
-import { providerNames, type DeployedSite, type SiteAccess } from '../contract';
+import { domainStateLabels, providerNames, type DeployedSite, type SiteAccess } from '../contract';
 import { deployClient, sitesKey, useCredentialStatus, useSites } from './client';
 import { DomainDialog } from './DomainDialog';
 
@@ -254,8 +254,13 @@ function SiteRow({
           <>
             <dt className="text-ink-2">自定义域名</dt>
             <dd className="min-w-0 truncate text-ink-2">
-              <span className="text-ink">{site.pendingDomain}</span> · 等待解析
-              {site.customDomain ? '' : '，生效后网址改用它'}
+              <span className="text-ink">{site.pendingDomain}</span> ·{' '}
+              {domainStateLabels[site.pendingState ?? 'pending']}
+              {site.customDomain
+                ? ''
+                : site.pendingState === 'certificate'
+                  ? '，证书好了以后网址改用它'
+                  : '，生效后网址改用它'}
             </dd>
           </>
         ) : (

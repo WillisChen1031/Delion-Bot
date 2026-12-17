@@ -41,8 +41,9 @@ function binding(row: PagesDomain & { Domain: string }): PlatformBinding {
     domain: row.Domain,
     ready,
     records,
+    certificate,
     note: ready
-      ? `EdgeOne 显示这个域名已生效。${certificate}`
+      ? 'EdgeOne 显示这个域名已生效。'
       : records.length
         ? `请在域名的 DNS 服务商添加下面的记录，主机记录按平台给出的填写。生效后 EdgeOne 会自动验证；长时间没有通过时，到控制台项目的「域名管理」里点验证。${certificate}`
         : `EdgeOne 已接受绑定，还没给出要添加的记录。${recordsLater}${certificate}`,

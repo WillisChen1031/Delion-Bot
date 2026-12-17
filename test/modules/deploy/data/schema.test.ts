@@ -14,10 +14,13 @@ afterEach(() => {
 });
 
 describe('deploySchema', () => {
-  it('adds the pending domain column to a site table that predates it and keeps its rows', () => {
+  it('adds the pending domain columns to a site table that predates them and keeps its rows', () => {
     root = mkdtempSync(join(tmpdir(), 'delion-deploy-db-'));
     provideTestHostPorts({ paths: { userData: () => root } });
-    const before = deploySchema.tables[0]!.replace('      pending_domain TEXT,\n', '');
+    const before = deploySchema.tables[0]!.replace(
+      '      pending_domain TEXT,\n      pending_state TEXT,\n',
+      '',
+    );
     const old = openDatabase([{ id: 'deploy', schema: { tables: [before] } }]);
     old
       .prepare(
@@ -28,8 +31,8 @@ describe('deploySchema', () => {
 
     const upgraded = openDatabase([{ id: 'deploy', schema: deploySchema }]);
 
-    expect(upgraded.prepare('SELECT id, pending_domain FROM deployed_sites').all()).toEqual([
-      { id: 's1', pending_domain: null },
-    ]);
+    expect(
+      upgraded.prepare('SELECT id, pending_domain, pending_state FROM deployed_sites').all(),
+    ).toEqual([{ id: 's1', pending_domain: null, pending_state: null }]);
   });
 });

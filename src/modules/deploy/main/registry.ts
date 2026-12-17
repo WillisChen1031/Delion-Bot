@@ -18,6 +18,7 @@ interface Row {
   url: string;
   custom_domain: string | null;
   pending_domain: string | null;
+  pending_state: string | null;
   workspace_dir: string;
   project_id: string | null;
   session_id: string | null;
@@ -27,7 +28,7 @@ interface Row {
 }
 
 const columns =
-  'id, provider, name, project_ref, url, custom_domain, pending_domain, workspace_dir, project_id, session_id, last_state, created_at, updated_at';
+  'id, provider, name, project_ref, url, custom_domain, pending_domain, pending_state, workspace_dir, project_id, session_id, last_state, created_at, updated_at';
 
 const database = () => hostPorts().database();
 
@@ -40,6 +41,11 @@ function site(row: Row): DeployedSite {
     url: row.url,
     customDomain: row.custom_domain,
     pendingDomain: row.pending_domain,
+    pendingState: row.pending_domain
+      ? row.pending_state === 'certificate'
+        ? 'certificate'
+        : 'pending'
+      : null,
     workspaceDir: row.workspace_dir,
     projectId: row.project_id,
     sessionId: row.session_id,
@@ -126,13 +132,16 @@ export function recordDeployment(deployment: Deployment): DeployedSite {
         id,
       );
     else
-      db.prepare(`INSERT INTO deployed_sites (${columns}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+      db.prepare(
+        `INSERT INTO deployed_sites (${columns}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      ).run(
         id,
         deployment.provider,
         deployment.name,
         deployment.projectRef,
         deployment.url,
         deployment.customDomain,
+        null,
         null,
         deployment.workspaceDir,
         deployment.projectId,
@@ -152,9 +161,17 @@ export function setCustomDomain(id: string, domain: string | null): void {
   emit(deployContract, 'sites', undefined);
 }
 
-export function setPendingDomain(id: string, domain: string | null): void {
-  if (findSite(id)?.pendingDomain === domain) return;
-  database().prepare('UPDATE deployed_sites SET pending_domain=? WHERE id=?').run(domain, id);
+export function setPendingDomain(
+  id: string,
+  domain: string | null,
+  state: 'pending' | 'certificate' = 'pending',
+): void {
+  const saved = findSite(id);
+  const next = domain ? state : null;
+  if (saved?.pendingDomain === domain && saved.pendingState === next) return;
+  database()
+    .prepare('UPDATE deployed_sites SET pending_domain=?, pending_state=? WHERE id=?')
+    .run(domain, next, id);
   emit(deployContract, 'sites', undefined);
 }
 

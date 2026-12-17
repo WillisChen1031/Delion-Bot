@@ -23,6 +23,7 @@ import {
   checkSummary,
   composeDomain,
   domainName,
+  domainStateLabels,
   noConflicts,
   providerNames,
   subdomainName,
@@ -38,9 +39,10 @@ const statePill: Record<
   DomainBinding['state'],
   { label: string; tone: 'green' | 'orange' | 'red' }
 > = {
-  active: { label: '已生效', tone: 'green' },
-  pending: { label: '等待解析', tone: 'orange' },
-  failed: { label: '验证失败', tone: 'red' },
+  active: { label: domainStateLabels.active, tone: 'green' },
+  certificate: { label: domainStateLabels.certificate, tone: 'orange' },
+  pending: { label: domainStateLabels.pending, tone: 'orange' },
+  failed: { label: domainStateLabels.failed, tone: 'red' },
 };
 
 const bindingLabel = { auto: '自动解析', manual: '需手动加记录', unsupported: '不能用' } as const;

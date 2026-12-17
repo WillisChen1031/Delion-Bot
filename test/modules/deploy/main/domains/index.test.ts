@@ -476,10 +476,50 @@ describe('public DNS on a pending binding', () => {
 
     fakePlatform()
       .on('POST', edgeone, pending('online', ''))
-      .on('GET', 'https://test1.mine.test/', unreachable);
+      .on('GET', 'https://test1.mine.test/', unreachable)
+      .on('GET', 'http://test1.mine.test/', unreachable);
     const online = (await domainStatus(pages.id, signal))[0]!;
     expect(online.state).toBe('pending');
-    expect(online.note).toMatch(/已生效。.+申请免费证书.+现在还打不开/);
+    expect(online.note).toMatch(/已生效。.+现在还打不开.+申请免费证书/);
+    expect(findSite(pages.id)).toMatchObject({
+      pendingDomain: 'test1.mine.test',
+      pendingState: 'pending',
+    });
+
+    fakePlatform()
+      .on('POST', edgeone, pending('online', ''))
+      .on('GET', 'https://test1.mine.test/', unreachable)
+      .on('GET', 'http://test1.mine.test/', '<html>ok</html>');
+    const certificate = (await domainStatus(pages.id, signal))[0]!;
+    expect(certificate).toMatchObject({ state: 'certificate', records: [] });
+    expect(certificate.note).toMatch(
+      /^解析已经生效.+http:\/\/test1\.mine\.test 返回 200.+只差 HTTPS 证书.+申请免费证书/,
+    );
+    expect(certificate.note).not.toContain('等待解析');
+    expect(findSite(pages.id)).toMatchObject({
+      customDomain: null,
+      pendingDomain: 'test1.mine.test',
+      pendingState: 'certificate',
+    });
+  });
+
+  it('says only the certificate is missing on Netlify too, where the platform issues it', async () => {
+    const netlifySite = site('netlify', 'site-1');
+    fakePlatform()
+      .on('GET', `${netlify}/sites/site-1`, {
+        id: 'site-1',
+        custom_domain: 'blog.example.test',
+        domain_aliases: [],
+        ssl: false,
+      })
+      .on('GET', `${netlify}/dns_zones`, [])
+      .on('GET', 'https://blog.example.test/', unreachable)
+      .on('GET', 'http://blog.example.test/', '<html>ok</html>');
+
+    const [binding] = await domainStatus(netlifySite.id, signal);
+
+    expect(binding).toMatchObject({ domain: 'blog.example.test', state: 'certificate' });
+    expect(binding!.note).toContain('证书一般由平台自动签发');
   });
 
   it('treats a name that already points at an EdgeOne Pages CNAME as EdgeOne', async () => {

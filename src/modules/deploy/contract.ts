@@ -61,6 +61,7 @@ export const siteSchema = z.object({
   url: z.string(),
   customDomain: z.string().nullable(),
   pendingDomain: z.string().nullable(),
+  pendingState: z.enum(['pending', 'certificate']).nullable(),
   workspaceDir: z.string(),
   projectId: z.string().nullable(),
   sessionId: z.string().nullable(),
@@ -181,7 +182,14 @@ const dnsRecord = z.object({ type: z.string(), name: z.string(), value: z.string
 
 export type DnsRecord = z.infer<typeof dnsRecord>;
 
-export const domainStates = ['active', 'pending', 'failed'] as const;
+export const domainStates = ['active', 'certificate', 'pending', 'failed'] as const;
+
+export const domainStateLabels: Record<(typeof domainStates)[number], string> = {
+  active: '已生效',
+  certificate: '只差 HTTPS 证书',
+  pending: '等待解析',
+  failed: '验证失败',
+};
 
 const domainBinding = z.object({
   domain: z.string(),

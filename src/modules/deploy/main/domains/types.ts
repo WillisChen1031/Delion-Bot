@@ -7,6 +7,7 @@ export interface PlatformBinding {
   failed?: boolean;
   records: DnsRecord[];
   note: string;
+  certificate?: string;
 }
 
 export interface Owner {
