@@ -9,6 +9,7 @@ export const deploySchema: Schema = {
       project_ref TEXT NOT NULL,
       url TEXT NOT NULL,
       custom_domain TEXT,
+      pending_domain TEXT,
       workspace_dir TEXT NOT NULL,
       project_id TEXT,
       session_id TEXT,
@@ -18,4 +19,9 @@ export const deploySchema: Schema = {
       UNIQUE (provider, project_ref)
     )`,
   ],
+  migrations: {
+    '20261217-site-pending-domain': (db) => {
+      db.exec('ALTER TABLE deployed_sites ADD COLUMN pending_domain TEXT');
+    },
+  },
 };

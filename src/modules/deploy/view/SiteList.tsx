@@ -107,7 +107,7 @@ function matches(site: DeployedSite, query: string) {
   const term = query.trim().toLocaleLowerCase();
   return (
     !term ||
-    [site.name, site.url, site.customDomain ?? ''].some((value) =>
+    [site.name, site.url, site.customDomain ?? '', site.pendingDomain ?? ''].some((value) =>
       value.toLocaleLowerCase().includes(term),
     )
   );
@@ -250,11 +250,20 @@ function SiteRow({
             <dd className="min-w-0 text-ink-2">{access.note}</dd>
           </>
         )}
-        {!site.customDomain && (
+        {site.pendingDomain && site.pendingDomain !== site.customDomain ? (
           <>
             <dt className="text-ink-2">自定义域名</dt>
-            <dd className="min-w-0 text-ink-2">未绑定</dd>
+            <dd className="min-w-0 truncate text-ink-2">
+              <span className="text-ink">{site.pendingDomain}</span> · 等待解析，生效后网址改用它
+            </dd>
           </>
+        ) : (
+          !site.customDomain && (
+            <>
+              <dt className="text-ink-2">自定义域名</dt>
+              <dd className="min-w-0 text-ink-2">未绑定</dd>
+            </>
+          )
         )}
         <dt className="text-ink-2">最近部署</dt>
         <dd className="min-w-0 text-ink">

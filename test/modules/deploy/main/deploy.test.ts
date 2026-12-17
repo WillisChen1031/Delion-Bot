@@ -14,7 +14,11 @@ import {
   saveCredential,
 } from '../../../../src/modules/deploy/main/credentials';
 import { siteDeployer } from '../../../../src/modules/deploy/main/deploy';
-import { findSite, listSites } from '../../../../src/modules/deploy/main/registry';
+import {
+  findSite,
+  listSites,
+  setPendingDomain,
+} from '../../../../src/modules/deploy/main/registry';
 import { removeSite } from '../../../../src/modules/deploy/main/remove';
 import { provideTestHostPorts } from '../../../core/host-mock';
 import { fakePlatform, jsonBody, memoryDatabase, type Call } from './fake-platform';
@@ -65,6 +69,9 @@ async function outcome(input: Record<string, unknown>): Promise<SiteDeployOutcom
   if (!('outcome' in prepared)) throw new Error('expected an outcome');
   return prepared.outcome;
 }
+
+const bindingTip = (prepared: SiteDeployPlan) =>
+  prepared.fields.some((field) => field.value.includes('可在平台绑定自定义域名'));
 
 const deployCall = (calls: Call[]) =>
   calls.findLast(
@@ -265,6 +272,15 @@ describe('an update', () => {
     });
     expect(listSites()).toHaveLength(1);
     expect(findSite(site.id)?.customDomain).toBe('www.example.test');
+    expect(bindingTip(prepared)).toBe(true);
+    expect(bindingTip(await plan({ siteId: site.id, projectName: 'ignored-name' }))).toBe(false);
+  });
+
+  it('does not suggest binding a domain while one is waiting for DNS', async () => {
+    const site = await registered();
+    setPendingDomain(site.id, 'www.example.test');
+
+    expect(bindingTip(await plan({ siteId: site.id, projectName: 'ignored-name' }))).toBe(false);
   });
 
   it('refuses to move a registered site to another platform', async () => {
