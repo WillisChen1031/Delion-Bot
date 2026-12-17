@@ -21,6 +21,10 @@ let files;
 const accountDomains = [
   { name: 'vc.harness.test', serviceType: 'zeit.world' },
   { name: 'outside.harness.test', serviceType: 'external' },
+  { name: 'elsewhere.harness.test', serviceType: 'external' },
+  { name: 'beian.harness.test', serviceType: 'external' },
+  { name: 'plain.harness.test', serviceType: 'external' },
+  { name: 'claimed.harness.test', serviceType: 'external' },
 ];
 const under = (host, apex) => host === apex || host.endsWith(`.${apex}`);
 const apexOf = (host) => host.split('.').slice(-3).join('.');
@@ -71,7 +75,17 @@ async function domainRoutes(request, url, method, path) {
       })),
       pagination: { count: accountDomains.length, next: null, prev: null },
     });
-  let match = /^\/v5\/domains\/([^/]+)$/.exec(path);
+  let match = /^\/v1\/domains\/([^/]+)\/project-domains$/.exec(path);
+  if (method === 'GET' && match) {
+    const apex = decodeURIComponent(match[1]);
+    return json(200, {
+      projectDomains: [...projects.values()]
+        .flatMap(projectDomains)
+        .filter((domain) => under(domain.name, apex)),
+      pagination: { count: 0, next: null, prev: null },
+    });
+  }
+  match = /^\/v5\/domains\/([^/]+)$/.exec(path);
   if (match && method === 'GET') {
     const entry = accountDomains.find((item) => item.name === decodeURIComponent(match[1]));
     return entry

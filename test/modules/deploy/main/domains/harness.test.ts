@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { hostPorts } from '../../../../../src/core/ports';
 import type { SiteProvider } from '../../../../../src/modules/deploy/contract';
 import { adapterFor } from '../../../../../src/modules/deploy/main/adapters';
@@ -19,6 +19,10 @@ import { visitorLink } from '../../../../../src/modules/deploy/main/links';
 import { findSite, recordDeployment } from '../../../../../src/modules/deploy/main/registry';
 import { provideTestHostPorts } from '../../../../core/host-mock';
 import { file, memoryDatabase } from '../fake-platform';
+
+vi.mock('../../../../../src/modules/deploy/main/domains/dns', () => ({
+  lookupName: async () => [],
+}));
 
 process.env.HARNESS_DNS_DELAY_MS = '150';
 const require = createRequire(import.meta.url);
@@ -115,14 +119,24 @@ describe('custom domains against the harness fakes', () => {
       'unsupported',
     );
 
-    const bound = await bindDomain(worker.id, 'www.cf.harness.test', signal);
+    const bound = await bindDomain(
+      worker.id,
+      { apex: 'cf.harness.test', subdomain: 'www' },
+      signal,
+    );
     expect(bound).toMatchObject({ state: 'active', records: [] });
     expect((await visitorLink(findSite(worker.id)!, signal)).url).toBe(
       'https://www.cf.harness.test',
     );
 
-    const pending = await failure(bindDomain(worker.id, 'www.waiting.harness.test', signal));
-    expect(pending.message).toContain('还没有生效');
+    const pending = await failure(
+      bindDomain(worker.id, { apex: 'waiting.harness.test', subdomain: 'www' }, signal),
+    );
+    expect(pending.message).toContain('还没生效');
+    const taken = await failure(
+      bindDomain(worker.id, { apex: 'cf.harness.test', subdomain: 'www' }, signal),
+    );
+    expect(taken.message).toContain('已经绑在这个网站上了');
     expect(
       calls.filter((call) => call.method === 'PUT' && call.path.endsWith('/domains')),
     ).toHaveLength(1);
@@ -131,7 +145,11 @@ describe('custom domains against the harness fakes', () => {
   it('Netlify gives a CNAME for outside DNS and turns active once the record resolves', async () => {
     const netlify = await publish('netlify', 'harness-domains');
     expect(netlify.url).toBe('https://harness-domains.netlify.app');
-    const pending = await bindDomain(netlify.id, 'www.elsewhere.harness.test', signal);
+    const pending = await bindDomain(
+      netlify.id,
+      { apex: 'elsewhere.harness.test', subdomain: 'www' },
+      signal,
+    );
     expect(pending).toMatchObject({
       state: 'pending',
       records: [
@@ -144,18 +162,28 @@ describe('custom domains against the harness fakes', () => {
     expect(active?.state).toBe('active');
     expect(findSite(netlify.id)?.customDomain).toBe('www.elsewhere.harness.test');
 
-    const zoned = await bindDomain(netlify.id, 'blog.nf.harness.test', signal);
+    const zoned = await bindDomain(
+      netlify.id,
+      { apex: 'nf.harness.test', subdomain: 'blog' },
+      signal,
+    );
     expect(zoned).toMatchObject({ state: 'active', records: [] });
     expect(calls.some((call) => call.method === 'PUT' && call.path.endsWith('/dns'))).toBe(true);
   });
 
   it('Vercel binds a domain on Vercel DNS at once and gives the rank 1 CNAME otherwise', async () => {
     const project = await publish('vercel', 'harness-domains');
-    expect(await bindDomain(project.id, 'www.vc.harness.test', signal)).toMatchObject({
+    expect(
+      await bindDomain(project.id, { apex: 'vc.harness.test', subdomain: 'www' }, signal),
+    ).toMatchObject({
       state: 'active',
       records: [],
     });
-    const outside = await bindDomain(project.id, 'www.outside.harness.test', signal);
+    const outside = await bindDomain(
+      project.id,
+      { apex: 'outside.harness.test', subdomain: 'www' },
+      signal,
+    );
     expect(outside.state).toBe('pending');
     expect(outside.records).toEqual([
       {
@@ -164,7 +192,11 @@ describe('custom domains against the harness fakes', () => {
         value: 'fake1d4fc829fe7.vercel-dns-017.com.',
       },
     ]);
-    const claimed = await bindDomain(project.id, 'www.claimed.harness.test', signal);
+    const claimed = await bindDomain(
+      project.id,
+      { apex: 'claimed.harness.test', subdomain: 'www' },
+      signal,
+    );
     expect(claimed.records.map((record) => record.type)).toEqual(['TXT', 'CNAME']);
     await sleep(200);
     const states = await domainStatus(project.id, signal);
@@ -177,9 +209,15 @@ describe('custom domains against the harness fakes', () => {
 
   it('EdgeOne 中国站 refuses a domain without ICP filing and verifies a filed one', async () => {
     const project = await publish('edgeone-china', 'harness-domains');
-    const refused = await failure(bindDomain(project.id, 'www.plain.harness.test', signal));
+    const refused = await failure(
+      bindDomain(project.id, { apex: 'plain.harness.test', subdomain: 'www' }, signal),
+    );
     expect(refused.message).toContain('ICP filing');
-    const pending = await bindDomain(project.id, 'www.beian.harness.test', signal);
+    const pending = await bindDomain(
+      project.id,
+      { apex: 'beian.harness.test', subdomain: 'www' },
+      signal,
+    );
     expect(pending.state).toBe('pending');
     expect(pending.records.map((record) => [record.type, record.name])).toEqual([
       ['TXT', '_edgeonereclaim'],

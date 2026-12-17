@@ -1423,10 +1423,11 @@ async function domainCases() {
       check(
         'N2-cloudflare',
         '域名',
-        '绑定前弹出确认卡片（平台、网站、域名、解析、影响），拒绝后不触达平台',
+        '绑定前查冲突再弹确认卡片（平台、网站、域名、冲突检查、解析、影响），拒绝后不触达平台',
         /绑定自定义域名/.test(denied.card) &&
           /www\.cf\.harness\.test/.test(denied.card) &&
           /解析/.test(denied.card) &&
+          /冲突检查/.test(denied.card) &&
           /任何人都能/.test(denied.card) &&
           writes(denied.platform).length === 0 &&
           !(await sites()).find((item) => item.id === site.id)?.customDomain,
@@ -1440,10 +1441,29 @@ async function domainCases() {
       check(
         'N3-cloudflare',
         '域名',
-        'Cloudflare 绑定不在本账号的域名：直接说明原因，不发绑定请求',
-        /不在这个 Cloudflare 账号里/.test(outside.reply) && writes(outside.platform).length === 0,
+        '主域名不在账号里查到的域名里：直接说明要从查到的里面选，不出卡片、不发绑定请求',
+        /主域名要从账号里查到的域名里选/.test(outside.reply) &&
+          !outside.card &&
+          writes(outside.platform).length === 0,
         brief(outside.reply, 300),
         [outside.shot],
+      );
+    }
+    if (provider === 'netlify') {
+      const taken = await turn(`#BIND ${provider} ${name} www.cf.harness.test`, {
+        decide: 'allow',
+        name: 'netlify-dom-taken',
+      });
+      check(
+        'N9-netlify',
+        '域名',
+        '对话里绑一个已被 Delion Bot 里别的网站用了的域名：先查出冲突并说明，不出卡片、不发绑定请求',
+        /已经是 Delion Bot 里网站「harness-dom-cloudflare」/.test(taken.reply) &&
+          /"blocking"\s*:\s*true/.test(taken.reply) &&
+          !taken.card &&
+          writes(taken.platform).length === 0,
+        `${brief(taken.reply, 300)}; 平台写请求 ${writes(taken.platform).length}`,
+        [taken.shot],
       );
     }
     if (provider === 'edgeone-china') {
@@ -1513,24 +1533,54 @@ async function domainPageCases() {
     const value = await pageText(6000);
     return value.includes('账号里查到的域名') && value.includes('已生效') ? value : null;
   }, 20_000);
+  const fields = await app.evaluate<{ apex: string; subdomain: boolean; suffix: string }>(`
+    const dialog = document.querySelector('[role=dialog]');
+    const trigger = dialog?.querySelector('[aria-label="主域名"]');
+    const input = dialog?.querySelector('input[aria-label="子域名"]');
+    return { apex: trigger ? trigger.innerText.trim() : '', subdomain: Boolean(input), suffix: input?.parentElement?.innerText ?? '' };`);
   const openedShot = await shot('domains-dialog');
   check(
     'N6',
     '域名',
-    '「网站」页的「自定义域名」：列出已绑定域名和状态、账号里查到的域名、平台规则',
+    '「网站」页的「自定义域名」：列出已绑定域名和状态、账号里查到的主域名；主域名是下拉框，子域名是文本框',
     Boolean(opened?.includes('www.outside.harness.test')) &&
       Boolean(opened?.includes('vc.harness.test')) &&
-      Boolean(opened?.includes('自动配置')),
-    brief(opened?.slice(-500) ?? '对话框没有打开', 350),
+      Boolean(opened?.includes('自动配置')) &&
+      Boolean(opened?.includes('@')) &&
+      fields.subdomain &&
+      fields.apex.length > 0,
+    `主域名下拉 ${fields.apex || '没有'}; 子域名框 ${fields.subdomain ? '有' : '没有'}; ${brief(opened?.slice(-400) ?? '对话框没有打开', 300)}`,
     [openedShot],
   );
   const before = platformLines().length;
-  await clickButtonIn('[role=dialog]', 'vc.harness.test');
-  await sleep(400);
+  await chooseApex('outside.harness.test');
+  await fill('子域名', 'www');
+  await sleep(300);
+  await clickButtonIn('[role=dialog]', '绑定');
+  const blocked = await until(async () => {
+    const value = await pageText(4000);
+    return value.includes('已经绑在这个网站上了') ? value : null;
+  }, 20_000);
+  const blockedConfirm = (await app.find('绑定自定义域名')).length;
+  const blockedCalls = platformLines().slice(before);
+  check(
+    'N10',
+    '域名',
+    '对话框里填一个已经绑在这个网站上的子域名：点「绑定」先查冲突，列出冲突，不弹确认、不发绑定请求',
+    Boolean(blocked) && !blockedConfirm && writes(blockedCalls).length === 0,
+    `${brief(blocked?.slice(-250) ?? '没有冲突提示', 200)}; 平台 ${callList(blockedCalls)}`,
+    [await shot('domains-dialog-conflict')],
+  );
+  await chooseApex('vc.harness.test');
+  await fill('子域名', '@');
+  const apexPreview = (await pageText(3000)).includes('要绑定的域名：vc.harness.test');
+  await fill('子域名', 'www');
+  const preview = (await pageText(3000)).includes('要绑定的域名：www.vc.harness.test');
+  const middle = platformLines().length;
   await clickButtonIn('[role=dialog]', '绑定');
   const confirm = await until(
     async () => ((await app.find('绑定自定义域名')).length ? pageText(4000) : null),
-    5000,
+    20_000,
   );
   const confirmShot = await shot('domains-dialog-confirm');
   await clickButtonIn('[role=alertdialog]', '绑定');
@@ -1539,17 +1589,20 @@ async function domainPageCases() {
     return states.find((binding) => binding.domain === 'www.vc.harness.test') ?? null;
   }, 20_000);
   await sleep(800);
-  const calls = platformLines().slice(before);
+  const calls = platformLines().slice(middle);
   check(
     'N7',
     '域名',
-    '在对话框里点账号里的域名、确认后绑定：先弹确认，绑定后显示已生效',
-    Boolean(confirm?.includes('www.vc.harness.test')) &&
+    '对话框里选主域名、填子域名（@ 显示主域名本身）、点「绑定」：先查冲突，确认框写明没发现冲突，确认后绑定并显示已生效',
+    apexPreview &&
+      preview &&
+      Boolean(confirm?.includes('www.vc.harness.test')) &&
+      Boolean(confirm?.includes('没发现冲突')) &&
       done?.state === 'active' &&
       calls.some(
         (call) => call.method === 'POST' && /\/v10\/projects\/.+\/domains$/.test(call.path ?? ''),
       ),
-    `${brief(confirm?.slice(-250) ?? '没有确认', 200)}; 平台 ${callList(calls)}`,
+    `@ 预览 ${apexPreview}; 预览 ${preview}; ${brief(confirm?.slice(-250) ?? '没有确认', 200)}; 平台 ${callList(calls)}`,
     [confirmShot, await shot('domains-dialog-bound')],
   );
   await clickButtonIn('[role=dialog]', '关闭');
@@ -1572,6 +1625,25 @@ async function domainPageCases() {
       [await shot('domains-delete')],
     );
   }
+}
+
+async function chooseApex(apex: string) {
+  const trigger = await app.evaluate<{ x: number; y: number } | null>(`
+    const el = document.querySelector('[role=dialog] [aria-label="主域名"]');
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };`);
+  if (!trigger) throw new Error('No 主域名 select');
+  await app.clickAt(trigger.x, trigger.y);
+  await sleep(400);
+  const option = await app.evaluate<{ x: number; y: number } | null>(`
+    const el = [...document.querySelectorAll('[role=option]')].find((item) => item.innerText.trim() === ${JSON.stringify(apex)});
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };`);
+  if (!option) throw new Error(`No ${apex} option`);
+  await app.clickAt(option.x, option.y);
+  await sleep(400);
 }
 
 async function clearToasts() {

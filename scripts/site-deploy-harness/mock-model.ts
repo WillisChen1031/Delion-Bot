@@ -181,7 +181,7 @@ function plan(body: Body) {
         return {
           code,
           frames: say(
-            `#${code} 用法：#${code} <平台或 any> <项目名>${code === 'BIND' ? ' <域名>' : ''}`,
+            `#${code} 用法：#${code} <平台或 any> <项目名>${code === 'BIND' ? ' <域名，或子域名 主域名>' : ''}`,
           ),
         };
       const command = {
@@ -189,14 +189,21 @@ function plan(body: Body) {
         DOMAINSTATUS: 'site_domain_status',
         BIND: 'site_domain_bind',
       }[code];
-      const input =
-        code === 'BIND'
-          ? `{ siteId: site.siteId, domain: ${JSON.stringify(domain)} }`
-          : '{ siteId: site.siteId }';
+      const lookup = `${listSites} ${pickSite(provider(target), name)} if (!site) return { error: 'site_list 里没有这个网站', name: ${JSON.stringify(name)}, sites };`;
+      if (code !== 'BIND')
+        return {
+          code,
+          frames: program(
+            `${lookup} return await tools.delion({ command: '${command}', input: { siteId: site.siteId } });`,
+          ),
+        };
+      const apex = args[3] ?? domain!.split('.').slice(1).join('.');
+      const subdomain = args[3] ? domain! : domain!.split('.')[0];
+      const chosen = JSON.stringify({ apex, subdomain });
       return {
         code,
         frames: program(
-          `${listSites} ${pickSite(provider(target), name)} if (!site) return { error: 'site_list 里没有这个网站', name: ${JSON.stringify(name)}, sites }; return await tools.delion({ command: '${command}', input: ${input} });`,
+          `${lookup} const input = { siteId: site.siteId, ...${chosen} }; const checked = await tools.delion({ command: 'site_domain_check', input }); const conflicts = checked?.data?.conflicts ?? checked?.conflicts ?? []; if (checked?.error || checked?.data?.ok === false || conflicts.some((item) => item.blocking)) return { check: checked }; return { check: checked, bind: await tools.delion({ command: 'site_domain_bind', input }) };`,
         ),
       };
     }

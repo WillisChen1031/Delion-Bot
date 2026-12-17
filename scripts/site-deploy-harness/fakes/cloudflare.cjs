@@ -212,8 +212,10 @@ async function dispatch(request, url) {
   if (method === 'PUT' && path === '/workers/domains') return attachDomain(request);
   if (method === 'GET' && path === '/workers/domains') {
     const service = url.searchParams.get('service');
+    const hostname = url.searchParams.get('hostname');
     const names = service ? [service] : [...scripts.keys()];
-    return ok(names.flatMap(domainsFor));
+    const found = names.flatMap(domainsFor);
+    return ok(hostname ? found.filter((domain) => domain.hostname === hostname) : found);
   }
   const scriptRoute = /^\/workers\/scripts\/([^/]+)(\/[a-z-]+)?$/.exec(path);
   if (!scriptRoute) return fail(404, 7e3, 'No route for that URI');
