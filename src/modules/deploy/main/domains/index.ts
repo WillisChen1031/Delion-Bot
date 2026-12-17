@@ -90,8 +90,35 @@ async function settle(binding: PlatformBinding, signal: AbortSignal): Promise<Do
   };
 }
 
+const accepted = new Map<string, { at: number; seen: boolean; binding: DomainBinding }[]>();
+
+function acceptedFor(siteId: string) {
+  return (accepted.get(siteId) ?? []).filter((entry) => Date.now() - entry.at < 60 * 60_000);
+}
+
+export function pendingDomains(siteId: string) {
+  return acceptedFor(siteId).map((entry) => entry.binding.domain);
+}
+
+function stillProcessing(site: DeployedSite, listed: DomainBinding[]) {
+  const waiting = acceptedFor(site.id).flatMap((entry) => {
+    const found = listed.find((binding) => binding.domain === entry.binding.domain);
+    if (found) return found.state === 'pending' ? [{ ...entry, seen: true }] : [];
+    return entry.seen ? [] : [entry];
+  });
+  accepted.set(site.id, waiting);
+  return waiting
+    .filter((entry) => !entry.seen)
+    .map(({ binding }) => ({
+      ...binding,
+      state: 'pending' as const,
+      note: `${providerNames[site.provider]} 已经接受了这个绑定，还在处理，列表里暂时查不到。稍后再查一次。`,
+    }));
+}
+
 async function checked(site: DeployedSite, bindings: PlatformBinding[], signal: AbortSignal) {
-  const settled = await Promise.all(bindings.map((binding) => settle(binding, signal)));
+  const listed = await Promise.all(bindings.map((binding) => settle(binding, signal)));
+  const settled = [...listed, ...stillProcessing(site, listed)];
   const active = settled.find((binding) => binding.state === 'active')?.domain;
   if (active) setCustomDomain(site.id, active);
   else if (!settled.some((binding) => binding.domain === site.customDomain))
@@ -330,5 +357,10 @@ export async function bindDomain(siteId: string, target: DomainTarget, signal: A
   );
   const settled = await settle(binding, signal);
   if (settled.state === 'active') setCustomDomain(site.id, check.domain);
-  return settled;
+  if (settled.state === 'pending')
+    accepted.set(site.id, [
+      ...acceptedFor(site.id).filter((entry) => entry.binding.domain !== settled.domain),
+      { at: Date.now(), seen: false, binding: settled },
+    ]);
+  return { ...settled, check };
 }

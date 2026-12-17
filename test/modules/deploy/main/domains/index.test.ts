@@ -16,6 +16,7 @@ import {
   checkDomain,
   domainOptions,
   domainStatus,
+  pendingDomains,
 } from '../../../../../src/modules/deploy/main/domains';
 import { lookupName, type Answer } from '../../../../../src/modules/deploy/main/domains/dns';
 import { DeployError } from '../../../../../src/modules/deploy/main/errors';
@@ -450,5 +451,46 @@ describe('domainStatus', () => {
 
     expect(await domainStatus(worker.id, signal)).toEqual([]);
     expect(findSite(worker.id)?.customDomain).toBeNull();
+  });
+
+  it('keeps a just-bound domain visible as pending until the platform lists it', async () => {
+    const worker = site('cloudflare', 'my-site');
+    listed(fakePlatform(), { cloudflareZones: [exampleZone] })
+      .on(
+        'GET',
+        `${cloudflare}/accounts/acct-test/workers/domains?hostname=test.example.test`,
+        ok([]),
+      )
+      .on('GET', `${cloudflare}/zones?account.id=acct-test&per_page=50`, ok([exampleZone]))
+      .on('PUT', `${cloudflare}/accounts/acct-test/workers/domains`, ok({ id: 'd1' }))
+      .on('GET', 'https://test.example.test/', unreachable)
+      .on('GET', `${cloudflare}/accounts/acct-test/workers/domains?service=my-site`, ok([]))
+      .on(
+        'GET',
+        `${cloudflare}/accounts/acct-test/workers/domains?service=my-site`,
+        ok([{ hostname: 'test.example.test', enabled: true }]),
+      )
+      .on('GET', 'https://test.example.test/', '<h1>hi</h1>');
+
+    const bound = await bindDomain(worker.id, { apex: 'example.test', subdomain: 'test' }, signal);
+
+    expect(bound).toMatchObject({ domain: 'test.example.test', state: 'pending' });
+    expect(bound.check).toEqual({
+      domain: 'test.example.test',
+      conflicts: [],
+      checked: ['Delion Bot 里登记的网站', 'Cloudflare 上已绑定的域名', '公共 DNS 解析'],
+    });
+    expect(pendingDomains(worker.id)).toEqual(['test.example.test']);
+
+    const waiting = await domainStatus(worker.id, signal);
+    expect(waiting).toEqual([
+      expect.objectContaining({ domain: 'test.example.test', state: 'pending' }),
+    ]);
+    expect(waiting[0]!.note).toMatch(/已经接受了这个绑定/);
+    expect(findSite(worker.id)?.customDomain).toBeNull();
+
+    expect((await domainStatus(worker.id, signal))[0]).toMatchObject({ state: 'active' });
+    expect(findSite(worker.id)?.customDomain).toBe('test.example.test');
+    expect(pendingDomains(worker.id)).toEqual([]);
   });
 });

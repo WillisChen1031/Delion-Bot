@@ -2,7 +2,14 @@ import { z } from 'zod';
 import type { CommandDomain } from '../../../../core/capabilities/commands';
 import { ToolError, tool } from '../../../../core/capabilities/domain-tools';
 import { checkSummary, composeDomain, domainTarget, providerNames } from '../../contract';
-import { bindDomain, checkDomain, domainOptions, domainStatus, recentCheck } from '../domains';
+import {
+  bindDomain,
+  checkDomain,
+  domainOptions,
+  domainStatus,
+  pendingDomains,
+  recentCheck,
+} from '../domains';
 import { credentialFor, credentialStatus } from '../credentials';
 import { failureOutcome } from '../errors';
 import { getSite, listSites } from '../registry';
@@ -39,7 +46,7 @@ export const deployDomain = {
   commands: {
     site_list: tool(
       'read',
-      'List registered websites and which publishing platforms have credentials. Run before site_deploy so the user can choose between a new site and updating one of these.',
+      'List registered websites and which publishing platforms have credentials. Run before site_deploy so the user can choose between a new site and updating one of these. customDomain is a custom domain that opens; pendingDomains are custom domains bound in the last hour that do not open yet (run site_domain_status for their state).',
       z.object({}),
       () => {
         const status = credentialStatus();
@@ -50,6 +57,7 @@ export const deployDomain = {
             provider: site.provider,
             url: site.url,
             customDomain: site.customDomain ? `https://${site.customDomain}` : null,
+            pendingDomains: pendingDomains(site.id),
             directory: site.workspaceDir,
             lastDeployedAt: site.lastState.deployedAt,
             fileCount: site.lastState.fileCount,
@@ -78,7 +86,7 @@ export const deployDomain = {
     ),
     site_domain_bind: tool(
       'restrictedWrite',
-      'Bind a custom domain the user chose to a registered website on its platform, after site_domain_check found no blocking conflict. Takes the same apex and subdomain. Checks again and refuses on a blocking conflict. Returns the state and any DNS records the user still has to add at their DNS provider; repeat them to the user exactly.',
+      'Bind a custom domain the user chose to a registered website on its platform, after site_domain_check found no blocking conflict. Takes the same apex and subdomain. Checks again and refuses on a blocking conflict. Returns the state, any DNS records the user still has to add at their DNS provider (repeat them to the user exactly), and check: what the conflict check looked at (checked) and what it found (conflicts), which you tell the user too.',
       domainTarget.extend({ siteId: z.uuid() }),
       ({ siteId, ...target }) =>
         onPlatform(siteId, 'bind', (signal) => bindDomain(siteId, target, signal)),

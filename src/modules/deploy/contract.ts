@@ -218,6 +218,10 @@ const domainCheck = z.object({
 
 export type DomainCheck = z.infer<typeof domainCheck>;
 
+const boundDomain = domainBinding.extend({ check: domainCheck });
+
+export type BoundDomain = z.infer<typeof boundDomain>;
+
 export function noConflicts(checked: string[]) {
   const list = checked.join('、');
   return `没发现冲突（查了${/^[A-Za-z0-9]/.test(list) ? ' ' : ''}${list}）。`;
@@ -248,7 +252,7 @@ export const deployContract = defineContract(
     },
     bindDomain: {
       input: domainTarget.extend({ id: z.uuid() }),
-      output: domainBinding,
+      output: boundDomain,
     },
     domainStatus: { input: z.uuid(), output: z.array(domainBinding) },
     credentials: { input: z.undefined(), output: credentialStatus },

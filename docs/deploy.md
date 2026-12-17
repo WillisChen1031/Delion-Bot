@@ -181,7 +181,7 @@ Cloudflare 上已有记录时 Cloudflare 本身也会拒绝，提示里写明去
 | Vercel     | `GET /v5/domains`（`serviceType` 为 `zeit.world` 表示 DNS 在 Vercel） | `POST /v10/projects/{id}/domains`，409 时取已有的                        | DNS 在 Vercel 时自动配置；否则按 `GET /v6/domains/{d}/config` 的 `recommendedCNAME`、`recommendedIPv4` 给记录，域名在别的账号用过时先加 `verification` 里的 TXT。 |
 | EdgeOne    | 查不到，Pages Token 没有列域名的接口                                  | `CreatePagesZoneCustomDomain`，再 `DescribePagesZoneCustomDomains`       | 按返回的 `Cname` 和 `OwnershipVerification` 给 CNAME 和 TXT；`Status` 为 `Pass` 才算通过。区域含中国大陆时域名要先完成工信部备案。                                |
 
-平台说绑定好以后，应用用未登录的方式打开一次 `https://<域名>/`：打得开才记为已生效并存进本机登记，之后复制和打开链接用这个域名；打不开就记为等待解析，用户加好记录后再查。删除网站时，用户手动加过的 DNS 记录不会自动删除，删除结果里会提醒。删除 Vercel 项目时域名一起移除；Cloudflare 和 Netlify 删除后域名绑定会怎样，文档没写，**未核实**。
+平台说绑定好以后，应用用未登录的方式打开一次 `https://<域名>/`：打得开才记为已生效并存进本机登记，之后「网站」页的「网址」、复制和打开链接都用这个域名（平台默认地址移到「平台地址」一行）；打不开就记为等待解析，用户加好记录后再查。`site_domain_bind` 的结果带上这次冲突检查查了哪些地方、发现了什么（`check`）。平台刚接受绑定时，它的域名列表可能要过一会儿才列出这个域名：这一小时内应用记住刚绑定的域名，`site_domain_status` 照样返回它（等待解析），`site_list` 在 `pendingDomains` 里列出它。删除网站时，用户手动加过的 DNS 记录不会自动删除，删除结果里会提醒。删除 Vercel 项目时域名一起移除；Cloudflare 和 Netlify 删除后域名绑定会怎样，文档没写，**未核实**。
 
 来源：
 

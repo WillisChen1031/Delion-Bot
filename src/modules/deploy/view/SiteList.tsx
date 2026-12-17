@@ -43,6 +43,21 @@ function domainUrl(domain: string) {
   return /^https?:\/\//.test(domain) ? domain : `https://${domain}`;
 }
 
+function PlatformAddress({ preview, url }: { preview: boolean; url: string }) {
+  return preview ? (
+    <span className="text-ink">{hostOf(url)}</span>
+  ) : (
+    <a
+      className="text-accent-ink underline-offset-4 hover:underline"
+      href={url}
+      rel="noreferrer"
+      target="_blank"
+    >
+      {hostOf(url)}
+    </a>
+  );
+}
+
 const timeFormat = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit' });
 
 const accessPill: Record<
@@ -208,27 +223,6 @@ function SiteRow({
       <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-ui-callout">
         <dt className="text-ink-2">网址</dt>
         <dd className="min-w-0 truncate">
-          {preview ? (
-            <span className="text-ink">{hostOf(site.url)}</span>
-          ) : (
-            <a
-              className="text-accent-ink underline-offset-4 hover:underline"
-              href={site.url}
-              rel="noreferrer"
-              target="_blank"
-            >
-              {hostOf(site.url)}
-            </a>
-          )}
-        </dd>
-        {access && (
-          <>
-            <dt className="text-ink-2">谁能打开</dt>
-            <dd className="min-w-0 text-ink-2">{access.note}</dd>
-          </>
-        )}
-        <dt className="text-ink-2">自定义域名</dt>
-        <dd className="min-w-0 truncate">
           {site.customDomain ? (
             <a
               className="text-accent-ink underline-offset-4 hover:underline"
@@ -239,9 +233,29 @@ function SiteRow({
               {site.customDomain}
             </a>
           ) : (
-            <span className="text-ink-2">未绑定</span>
+            <PlatformAddress preview={preview} url={site.url} />
           )}
         </dd>
+        {site.customDomain && (
+          <>
+            <dt className="text-ink-2">平台地址</dt>
+            <dd className="min-w-0 truncate">
+              <PlatformAddress preview={preview} url={site.url} />
+            </dd>
+          </>
+        )}
+        {access && (
+          <>
+            <dt className="text-ink-2">谁能打开</dt>
+            <dd className="min-w-0 text-ink-2">{access.note}</dd>
+          </>
+        )}
+        {!site.customDomain && (
+          <>
+            <dt className="text-ink-2">自定义域名</dt>
+            <dd className="min-w-0 text-ink-2">未绑定</dd>
+          </>
+        )}
         <dt className="text-ink-2">最近部署</dt>
         <dd className="min-w-0 text-ink">
           {dateFormat.format(new Date(state.deployedAt))} · {state.fileCount} 个文件
