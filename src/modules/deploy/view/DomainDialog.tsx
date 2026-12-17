@@ -19,8 +19,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { StatusPill } from '../../../ui/StatusPill';
 import { showToast } from '../../../ui/Toast';
 import {
+  checkSummary,
   composeDomain,
   domainName,
+  noConflicts,
   providerNames,
   subdomainName,
   type DeployedSite,
@@ -68,9 +70,7 @@ function Bound({ binding }: { binding: DomainBinding }) {
 
 function Conflicts({ check }: { check: DomainCheck }) {
   if (!check.conflicts.length)
-    return (
-      <p className="text-ui-subhead text-ink-2">没发现冲突（查了{check.checked.join('、')}）。</p>
-    );
+    return <p className="text-ui-subhead text-ink-2">{noConflicts(check.checked)}</p>;
   return (
     <ul className="grid gap-1">
       {check.conflicts.map((conflict) => (
@@ -284,7 +284,7 @@ export function DomainDialog({ site, onClose }: { site: DeployedSite; onClose: (
         <ConfirmDialog
           busy={bind.isPending}
           confirmLabel="绑定"
-          description={`会在 ${platform} 上把 ${inspect.data.domain} 指向 ${site.name}，生效后任何人都能通过它打开网站。${edgeone ? '加速区域含中国大陆时，这个域名必须已完成工信部备案，否则平台会拒绝。' : ''}${site.provider === 'cloudflare' ? '域名要在这个 Cloudflare 账号里且已生效。' : '域名的 DNS 不在这个平台时，绑定后要到 DNS 服务商添加给出的记录。'}${inspect.data.conflicts.length ? inspect.data.conflicts.map((conflict) => conflict.message).join(' ') : `没发现冲突（查了${inspect.data.checked.join('、')}）。`}`}
+          description={`会在 ${platform} 上把 ${inspect.data.domain} 指向 ${site.name}，生效后任何人都能通过它打开网站。${edgeone ? '加速区域含中国大陆时，这个域名必须已完成工信部备案，否则平台会拒绝。' : ''}${site.provider === 'cloudflare' ? '域名要在这个 Cloudflare 账号里且已生效。' : '域名的 DNS 不在这个平台时，绑定后要到 DNS 服务商添加给出的记录。'}${checkSummary(inspect.data)}`}
           error={bind.error ? errorMessage(bind.error) : null}
           onConfirm={() => bind.mutate(target)}
           onOpenChange={(open) => !open && !bind.isPending && setConfirming(false)}

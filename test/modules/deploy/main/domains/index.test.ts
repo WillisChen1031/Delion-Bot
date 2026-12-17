@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { hostPorts } from '../../../../../src/core/ports';
-import { composeDomain, type SiteProvider } from '../../../../../src/modules/deploy/contract';
+import {
+  composeDomain,
+  noConflicts,
+  type SiteProvider,
+} from '../../../../../src/modules/deploy/contract';
 import {
   CREDENTIALS_NAMESPACE,
   DEFAULT_NAMESPACE,
@@ -355,6 +359,10 @@ describe('checkDomain', () => {
     expect(composeDomain({ apex: 'example.test', subdomain: 'www.example.test' })).toBe(
       'www.example.test',
     );
+    expect(noConflicts(['Delion Bot 里登记的网站', 'Netlify 上已绑定的域名'])).toBe(
+      '没发现冲突（查了 Delion Bot 里登记的网站、Netlify 上已绑定的域名）。',
+    );
+    expect(noConflicts(['公共 DNS 解析'])).toBe('没发现冲突（查了公共 DNS 解析）。');
   });
 });
 

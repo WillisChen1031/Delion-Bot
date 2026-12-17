@@ -214,6 +214,17 @@ const domainCheck = z.object({
 
 export type DomainCheck = z.infer<typeof domainCheck>;
 
+export function noConflicts(checked: string[]) {
+  const list = checked.join('、');
+  return `没发现冲突（查了${/^[A-Za-z0-9]/.test(list) ? ' ' : ''}${list}）。`;
+}
+
+export function checkSummary(check: DomainCheck) {
+  return check.conflicts.length
+    ? check.conflicts.map((conflict) => conflict.message).join('')
+    : noConflicts(check.checked);
+}
+
 export const deployContract = defineContract(
   'deploy',
   {

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { CommandDomain } from '../../../../core/capabilities/commands';
 import { ToolError, tool } from '../../../../core/capabilities/domain-tools';
-import { composeDomain, domainTarget, providerNames } from '../../contract';
+import { checkSummary, composeDomain, domainTarget, providerNames } from '../../contract';
 import { bindDomain, checkDomain, domainOptions, domainStatus, recentCheck } from '../domains';
 import { credentialFor, credentialStatus } from '../credentials';
 import { failureOutcome } from '../errors';
@@ -95,11 +95,7 @@ export const deployDomain = {
             { label: '域名', value: domain },
             {
               label: '冲突检查',
-              value: check
-                ? check.conflicts.length
-                  ? check.conflicts.map((conflict) => conflict.message).join(' ')
-                  : `没发现冲突（查了${check.checked.join('、')}）。`
-                : '确认后先检查冲突，有冲突就不绑定。',
+              value: check ? checkSummary(check) : '确认后先检查冲突，有冲突就不绑定。',
             },
             { label: '解析', value: dnsField(site.provider) },
             ...(site.provider === 'edgeone' || site.provider === 'edgeone-china'
