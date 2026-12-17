@@ -1640,8 +1640,9 @@ async function domainPageCases() {
   check(
     'N12',
     '域名',
-    '域名生效后，「网站」页这一行的「网址」显示并链接到自定义域名，平台默认地址移到「平台地址」',
-    Boolean(row && /平台地址\s*\S+/.test(row) && !/未绑定/.test(row)),
+    '域名生效后，「网站」页这一行的「网址」显示并链接到刚绑定的自定义域名（网站已有别的域名也一样），平台默认地址移到「平台地址」',
+    shown === 'www.vc.harness.test' &&
+      Boolean(row && /平台地址\s*\S+/.test(row) && !/未绑定/.test(row)),
     `登记域名 ${shown || '无'}; ${brief(row ?? (await rowText(target.name)), 240)}`,
     [await shot('domains-row-custom-address')],
   );
