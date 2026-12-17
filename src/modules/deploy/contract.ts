@@ -21,6 +21,24 @@ export const providerNames: Record<SiteProvider, string> = {
 
 export const edgeoneAreas = ['global', 'overseas', 'mainland'] as const;
 
+export const edgeoneProviders = ['edgeone', 'edgeone-china'] as const;
+export const edgeoneProvider = z.enum(edgeoneProviders);
+export type EdgeOneProvider = z.infer<typeof edgeoneProvider>;
+
+export const isEdgeOne = (provider: SiteProvider): provider is EdgeOneProvider =>
+  provider === 'edgeone' || provider === 'edgeone-china';
+
+export const certificateActions = ['teo:DescribeHostCertificates', 'teo:ModifyHostsCertificate'];
+
+export const certificatePolicy = JSON.stringify(
+  {
+    version: '2.0',
+    statement: [{ effect: 'allow', action: certificateActions, resource: ['*'] }],
+  },
+  null,
+  2,
+);
+
 const finding = z.object({ path: z.string(), rule: z.string() });
 
 export const siteAccessKinds = [
@@ -60,8 +78,9 @@ export const siteSchema = z.object({
   projectRef: z.string(),
   url: z.string(),
   customDomain: z.string().nullable(),
-  pendingDomain: z.string().nullable(),
-  pendingState: z.enum(['pending', 'certificate']).nullable(),
+  pendingDomains: z.array(
+    z.object({ domain: z.string(), state: z.enum(['pending', 'certificate']) }),
+  ),
   workspaceDir: z.string(),
   projectId: z.string().nullable(),
   sessionId: z.string().nullable(),
@@ -73,6 +92,15 @@ export const siteSchema = z.object({
 export type DeployedSite = z.infer<typeof siteSchema>;
 export type SiteState = z.infer<typeof siteStateSchema>;
 export type SensitiveFinding = z.infer<typeof finding>;
+
+const certificateKey = z.object({
+  secretId: z.string().trim().min(1, '请填写 SecretId。').max(200),
+  secretKey: z.string().trim().min(1, '请填写 SecretKey。').max(200),
+});
+
+export const certificateKeyInput = certificateKey.extend({ provider: edgeoneProvider });
+
+export type CertificateKeyInput = z.infer<typeof certificateKeyInput>;
 
 export const credentialInput = z.discriminatedUnion('provider', [
   z.object({
@@ -90,11 +118,13 @@ export const credentialInput = z.discriminatedUnion('provider', [
     provider: z.literal('edgeone'),
     token: z.string().trim().min(1).max(2000),
     area: z.enum(edgeoneAreas),
+    certificateKey: certificateKey.optional(),
   }),
   z.object({
     provider: z.literal('edgeone-china'),
     token: z.string().trim().min(1).max(2000),
     area: z.enum(edgeoneAreas),
+    certificateKey: certificateKey.optional(),
   }),
 ]);
 
@@ -103,6 +133,7 @@ export type CredentialInput = z.infer<typeof credentialInput>;
 const credentialStatus = z.object({
   configured: z.record(siteProvider, z.boolean()),
   defaultProvider: siteProvider.nullable(),
+  certificateKey: z.record(edgeoneProvider, z.boolean()),
 });
 
 export type CredentialStatus = z.infer<typeof credentialStatus>;
@@ -210,9 +241,19 @@ const domainChoice = z.object({
 
 export type DomainChoice = z.infer<typeof domainChoice>;
 
+const takenDomain = z.object({
+  domain: z.string(),
+  site: z.string(),
+  provider: siteProvider,
+  state: z.enum(['active', 'pending', 'certificate']),
+});
+
+export type TakenDomain = z.infer<typeof takenDomain>;
+
 const domainOptions = z.object({
   bound: z.array(domainBinding),
   choices: z.array(domainChoice),
+  taken: z.array(takenDomain),
   rules: z.array(z.string()),
   lookupErrors: z.array(z.object({ provider: siteProvider, message: z.string() })),
 });
@@ -221,7 +262,9 @@ export type DomainOptions = z.infer<typeof domainOptions>;
 
 const domainCheck = z.object({
   domain: z.string(),
-  conflicts: z.array(z.object({ message: z.string(), blocking: z.boolean() })),
+  conflicts: z.array(
+    z.object({ message: z.string(), blocking: z.boolean(), ask: z.boolean().optional() }),
+  ),
   checked: z.array(z.string()),
 });
 
@@ -242,9 +285,11 @@ export function noConflicts(checked: string[]) {
 
 export const checkedPlaces = (checked: string[]) => `查了${places(checked)}。`;
 
-export function checkSummary(check: DomainCheck) {
+export function checkSummary(check: DomainCheck, { asked = true } = {}) {
   const blocking = check.conflicts.filter((conflict) => conflict.blocking);
-  const notes = check.conflicts.filter((conflict) => !conflict.blocking);
+  const notes = check.conflicts.filter(
+    (conflict) => !conflict.blocking && (asked || !conflict.ask),
+  );
   const head = blocking.length
     ? `${blocking.map((conflict) => conflict.message).join('')}${checkedPlaces(check.checked)}`
     : noConflicts(check.checked);
@@ -282,6 +327,9 @@ export const deployContract = defineContract(
       output: z.array(z.object({ id: z.string(), name: z.string() })),
     },
     openTokenPage: { input: siteProvider, output: z.void() },
+    saveCertificateKey: { input: certificateKeyInput, output: savedCredential },
+    removeCertificateKey: { input: edgeoneProvider, output: credentialStatus },
+    openCertificateKeyPage: { input: edgeoneProvider, output: z.void() },
   },
   { sites: z.undefined(), credentials: z.undefined() },
 );

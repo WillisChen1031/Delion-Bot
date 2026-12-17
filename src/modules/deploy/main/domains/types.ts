@@ -8,11 +8,14 @@ export interface PlatformBinding {
   records: DnsRecord[];
   note: string;
   certificate?: string;
+  zone?: string;
+  certify?(signal: AbortSignal): Promise<string>;
 }
 
 export interface Owner {
   here: boolean;
   elsewhere: string | null;
+  mainland?: boolean;
 }
 
 export interface Zone {

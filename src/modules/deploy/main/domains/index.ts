@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import {
   composeDomain,
   domainName,
+  isEdgeOne,
   providerNames,
   takesOtherApex,
   type DeployedSite,
@@ -10,15 +11,26 @@ import {
   type DomainChoice,
   type DomainOptions,
   type DomainTarget,
+  type EdgeOneProvider,
   type SiteProvider,
+  type TakenDomain,
 } from '../../contract';
 import { probe } from '../access';
 import { credentialFor, credentialStatus, type Credential } from '../credentials';
 import { DeployError, localFailure } from '../errors';
-import { findSite, getSite, listSites, setCustomDomain, setPendingDomain } from '../registry';
+import {
+  clearPendingDomain,
+  findSite,
+  getSite,
+  listSites,
+  setCustomDomain,
+  setPendingDomain,
+  setPendingDomains,
+} from '../registry';
 import { cloudflareDomains } from './cloudflare';
 import { lookupAddresses, lookupName, type Answer } from './dns';
 import { edgeoneChinaDomains, edgeoneDomains } from './edgeone';
+import { likelyFilable, tldOf } from './filing';
 import { netlifyDomains } from './netlify';
 import type { DomainAdapter, PlatformBinding, Zone } from './types';
 import { vercelDomains } from './vercel';
@@ -114,13 +126,15 @@ async function settle(binding: PlatformBinding, signal: AbortSignal): Promise<Do
       note: `域名已经指向这个网站，但未登录打开时${seen.detail}，访客可能打不开。`,
     };
   const plain = await probe(`http://${domain}/`, signal, { attempts: 1 });
-  if (plain.kind === 'public' || plain.kind === 'restricted')
+  if (plain.kind === 'public' || plain.kind === 'restricted') {
+    const certified = binding.certify ? await binding.certify(signal) : null;
     return {
       domain,
       state: 'certificate',
       records: [],
-      note: `解析已经生效：未登录打开 http://${domain} ${plain.detail}，但 https 还打不开（${seen.detail}），只差 HTTPS 证书。${binding.certificate ?? '证书一般由平台自动签发，过几分钟再查一次。'}`,
+      note: `解析已经生效：未登录打开 http://${domain} ${plain.detail}，但 https 还打不开（${seen.detail}），只差 HTTPS 证书。${certified ?? binding.certificate ?? '证书一般由平台自动签发，过几分钟再查一次。'}`,
     };
+  }
   return {
     domain,
     state: 'pending',
@@ -136,9 +150,36 @@ function acceptedFor(siteId: string) {
 }
 
 export function pendingDomains(siteId: string) {
-  const saved = findSite(siteId)?.pendingDomain;
+  const saved = (findSite(siteId)?.pendingDomains ?? []).map((entry) => entry.domain);
   const accepted = acceptedFor(siteId).map((entry) => entry.binding.domain);
-  return [...new Set(saved ? [saved, ...accepted] : accepted)];
+  return [...new Set([...saved, ...accepted])];
+}
+
+export function takenDomains(siteId?: string): TakenDomain[] {
+  return listSites()
+    .filter((entry) => entry.id !== siteId)
+    .flatMap((entry) => [
+      ...(entry.customDomain
+        ? [
+            {
+              domain: entry.customDomain,
+              site: entry.name,
+              provider: entry.provider,
+              state: 'active' as const,
+            },
+          ]
+        : []),
+      ...pendingDomains(entry.id)
+        .filter((domain) => domain !== entry.customDomain)
+        .map((domain) => ({
+          domain,
+          site: entry.name,
+          provider: entry.provider,
+          state:
+            entry.pendingDomains.find((item) => item.domain === domain)?.state ??
+            ('pending' as const),
+        })),
+    ]);
 }
 
 function stillProcessing(site: DeployedSite, listed: DomainBinding[]) {
@@ -169,11 +210,12 @@ async function checked(site: DeployedSite, bindings: PlatformBinding[], signal: 
     (binding) =>
       (binding.state === 'pending' || binding.state === 'certificate') && binding.domain !== active,
   );
-  const next = waiting.find(({ domain }) => domain === site.pendingDomain) ?? waiting[0];
-  setPendingDomain(
+  setPendingDomains(
     site.id,
-    next?.domain ?? null,
-    next?.state === 'certificate' ? 'certificate' : 'pending',
+    waiting.map(({ domain, state }) => ({
+      domain,
+      state: state === 'certificate' ? 'certificate' : 'pending',
+    })),
   );
   return settled;
 }
@@ -259,8 +301,7 @@ async function listChoices(site: DeployedSite, signal: AbortSignal) {
 
 const listings = new Map<string, { at: number; choices: DomainChoice[] }>();
 
-const edgeoneSite = (site: DeployedSite) =>
-  site.provider === 'edgeone' || site.provider === 'edgeone-china';
+const edgeoneSite = (site: DeployedSite) => isEdgeOne(site.provider);
 
 export function dnsPlan(site: DeployedSite, apex: string) {
   const entry = listings.get(site.id);
@@ -287,7 +328,7 @@ export async function domainOptions(siteId: string, signal: AbortSignal): Promis
     domainStatus(siteId, signal),
     listChoices(site, signal),
   ]);
-  return { bound, choices, rules: rules[site.provider], lookupErrors };
+  return { bound, choices, taken: takenDomains(siteId), rules: rules[site.provider], lookupErrors };
 }
 
 async function resolveTarget(siteId: string, target: DomainTarget, signal: AbortSignal) {
@@ -352,11 +393,14 @@ export async function checkDomain(
   const platform = providerNames[site.provider];
   const conflicts: DomainCheck['conflicts'] = [];
   const checked = ['Delion Bot 里登记的网站'];
-  const other = listSites().find((entry) => entry.id !== site.id && entry.customDomain === domain);
+  const other = takenDomains(site.id).find((entry) => entry.domain === domain);
   if (other)
     conflicts.push({
       blocking: true,
-      message: `${domain} 已经是 Delion Bot 里网站「${other.name}」（${providerNames[other.provider]}）的自定义域名。`,
+      message:
+        other.state === 'active'
+          ? `${domain} 已经是 Delion Bot 里网站「${other.site}」（${providerNames[other.provider]}）的自定义域名。`
+          : `${domain} 已经绑在 Delion Bot 里的网站「${other.site}」（${providerNames[other.provider]}）上，还在等生效。先在那个网站上解绑或删除它，或者换一个子域名。`,
     });
   const [owner, answers, wildcard] = await Promise.allSettled([
     adapterFor(site.provider).owner(credentialFor(site.provider), site, domain, signal),
@@ -400,6 +444,12 @@ export async function checkDomain(
       blocking: false,
       message: `没能查 ${domain} 的 DNS 解析（${message(answers.reason)}）。`,
     });
+  if (owner.status === 'fulfilled' && owner.value.mainland && !likelyFilable(domain))
+    conflicts.unshift({
+      blocking: false,
+      ask: true,
+      message: `${domain} 的后缀 .${tldOf(domain)} 不在常见的可备案后缀里（以工信部公布的名单为准），多半做不了工信部备案。这个 EdgeOne 项目的加速区域含中国大陆，没备案的域名会被平台拒绝或打不开。建议换一个已备案或能备案的域名；确定已经备案的话可以继续绑定。`,
+    });
   if (!listed)
     conflicts.push({
       blocking: false,
@@ -431,7 +481,7 @@ export async function bindDomain(siteId: string, target: DomainTarget, signal: A
   const settled = await settle(binding, signal);
   if (settled.state === 'active') {
     setCustomDomain(site.id, check.domain);
-    if (findSite(site.id)?.pendingDomain === check.domain) setPendingDomain(site.id, null);
+    clearPendingDomain(site.id, check.domain);
   }
   if (settled.state === 'pending' || settled.state === 'certificate')
     setPendingDomain(site.id, check.domain, settled.state);
@@ -441,4 +491,20 @@ export async function bindDomain(siteId: string, target: DomainTarget, signal: A
       { at: Date.now(), seen: false, binding: settled },
     ]);
   return { ...settled, check };
+}
+
+export async function certificateZones(provider: EdgeOneProvider, signal: AbortSignal) {
+  const sites = listSites().filter((entry) => entry.provider === provider);
+  const found = await Promise.allSettled(
+    sites.map((entry) => adapterFor(provider).bindings(credentialFor(provider), entry, signal)),
+  );
+  return [
+    ...new Set(
+      found.flatMap((result) =>
+        result.status === 'fulfilled'
+          ? result.value.flatMap((binding) => (binding.zone ? [binding.zone] : []))
+          : [],
+      ),
+    ),
+  ];
 }

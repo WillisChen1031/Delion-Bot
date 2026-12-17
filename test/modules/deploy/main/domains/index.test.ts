@@ -10,6 +10,7 @@ import {
 import {
   CREDENTIALS_NAMESPACE,
   DEFAULT_NAMESPACE,
+  saveCertificateKey,
   saveCredential,
 } from '../../../../../src/modules/deploy/main/credentials';
 import {
@@ -19,6 +20,7 @@ import {
   domainOptions,
   domainStatus,
   pendingDomains,
+  takenDomains,
 } from '../../../../../src/modules/deploy/main/domains';
 import {
   lookupAddresses,
@@ -27,7 +29,11 @@ import {
 } from '../../../../../src/modules/deploy/main/domains/dns';
 import { DeployError } from '../../../../../src/modules/deploy/main/errors';
 import { visitorLink } from '../../../../../src/modules/deploy/main/links';
-import { findSite, recordDeployment } from '../../../../../src/modules/deploy/main/registry';
+import {
+  findSite,
+  recordDeployment,
+  setPendingDomain,
+} from '../../../../../src/modules/deploy/main/registry';
 import { provideTestHostPorts } from '../../../../core/host-mock';
 import { fakePlatform, jsonBody, memoryDatabase, type Call } from '../fake-platform';
 
@@ -296,7 +302,9 @@ describe('bindDomain', () => {
     });
     expect(result.check.checked).toContain('Vercel 上已绑定的域名');
     expect(result.check.conflicts).toEqual([]);
-    expect(findSite(project.id)?.pendingDomain).toBe('test1.example.test');
+    expect(findSite(project.id)?.pendingDomains).toEqual([
+      { domain: 'test1.example.test', state: 'pending' },
+    ]);
     expect(platform.pending()).toEqual([]);
   });
 
@@ -407,6 +415,11 @@ describe('bindDomain', () => {
     expect(waiting.note).toContain('域名管理');
     expect(waiting.note).not.toContain('下面的记录');
     expect(waiting.check.conflicts).toEqual([
+      {
+        blocking: false,
+        ask: true,
+        message: expect.stringContaining('后缀 .test 不在常见的可备案后缀里'),
+      },
       { blocking: false, message: expect.stringContaining('EdgeOne 的令牌不能列出账号里的域名') },
     ]);
     expect(checkSummary(waiting.check)).toMatch(
@@ -482,8 +495,7 @@ describe('public DNS on a pending binding', () => {
     expect(online.state).toBe('pending');
     expect(online.note).toMatch(/已生效。.+现在还打不开.+申请免费证书/);
     expect(findSite(pages.id)).toMatchObject({
-      pendingDomain: 'test1.mine.test',
-      pendingState: 'pending',
+      pendingDomains: [{ domain: 'test1.mine.test', state: 'pending' }],
     });
 
     fakePlatform()
@@ -498,8 +510,46 @@ describe('public DNS on a pending binding', () => {
     expect(certificate.note).not.toContain('等待解析');
     expect(findSite(pages.id)).toMatchObject({
       customDomain: null,
-      pendingDomain: 'test1.mine.test',
-      pendingState: 'certificate',
+      pendingDomains: [{ domain: 'test1.mine.test', state: 'certificate' }],
+    });
+  });
+
+  it('applies for the EdgeOne certificate with the saved Tencent Cloud key once only the certificate is missing', async () => {
+    await saveCertificateKey(
+      { provider: 'edgeone', secretId: 'fake-secret-id', secretKey: 'fake-secret-key' },
+      async () => [],
+    );
+    const pages = site('edgeone', 'pages-1');
+    const zoned = (Status: string) => {
+      const body = pending(Status, '');
+      body.Data.Response.PagesDomains[0] = {
+        ...body.Data.Response.PagesDomains[0]!,
+        ZoneId: 'zone-pages',
+      } as never;
+      return body;
+    };
+
+    const waiting = fakePlatform().on('POST', edgeone, zoned('pending'));
+    const [first] = await domainStatus(pages.id, signal);
+    expect(first!.note).toContain('Delion Bot 会自动给它申请 EdgeOne 免费证书');
+    expect(waiting.calls.some((call) => call.url.includes('tencentcloudapi'))).toBe(false);
+
+    const teo = 'https://teo.intl.tencentcloudapi.com';
+    const platform = fakePlatform()
+      .on('POST', edgeone, zoned('online'))
+      .on('GET', 'https://test1.mine.test/', unreachable)
+      .on('GET', 'http://test1.mine.test/', '<html>ok</html>')
+      .on('POST', teo, { Response: { HostCertificates: [], TotalCount: 0, RequestId: 'r1' } })
+      .on('POST', teo, { Response: { RequestId: 'r2' } });
+    const [certificate] = await domainStatus(pages.id, signal);
+    expect(certificate).toMatchObject({ state: 'certificate' });
+    expect(certificate!.note).toMatch(
+      /只差 HTTPS 证书。已经用你的腾讯云 API 密钥给 test1\.mine\.test 申请了 EdgeOne 免费证书（站点 zone-pages）/,
+    );
+    expect(jsonBody(platform.calls.at(-1)!)).toEqual({
+      ZoneId: 'zone-pages',
+      Hosts: ['test1.mine.test'],
+      Mode: 'eofreecert',
     });
   });
 
@@ -599,6 +649,77 @@ describe('checkDomain', () => {
       bindDomain(worker.id, { apex: 'example.test', subdomain: 'blog' }, signal),
     ).rejects.toThrow(/没有绑定/);
     expect(platform.calls.some((call) => call.method === 'PUT')).toBe(false);
+  });
+
+  it('blocks a name another site in this app is still waiting on, and lists it as taken', async () => {
+    const worker = site('cloudflare', 'my-site');
+    const other = site('vercel', 'prj_9');
+    setPendingDomain(other.id, 'test1.example.test', 'pending');
+    setPendingDomain(other.id, 'test2.example.test', 'certificate');
+    listed(fakePlatform(), { cloudflareZones: [exampleZone] }).on(
+      'GET',
+      `${cloudflare}/accounts/acct-test/workers/domains?hostname=test1.example.test`,
+      ok([]),
+    );
+
+    const check = await checkDomain(
+      worker.id,
+      { apex: 'example.test', subdomain: 'test1' },
+      signal,
+    );
+
+    expect(check.conflicts).toEqual([
+      {
+        blocking: true,
+        message: expect.stringContaining(
+          '已经绑在 Delion Bot 里的网站「my-site」（Vercel）上，还在等生效',
+        ),
+      },
+    ]);
+    expect(takenDomains(worker.id)).toEqual([
+      { domain: 'test1.example.test', site: 'my-site', provider: 'vercel', state: 'pending' },
+      { domain: 'test2.example.test', site: 'my-site', provider: 'vercel', state: 'certificate' },
+    ]);
+    expect(takenDomains(other.id)).toEqual([]);
+  });
+
+  it('asks first about a suffix that most likely cannot be filed, only when the EdgeOne project serves mainland China', async () => {
+    await saveCredential(
+      { provider: 'edgeone-china', token: 'fake-edgeone-token', area: 'overseas' },
+      async () => {},
+    );
+    const pages = site('edgeone-china', 'pages-1');
+    const projects = (Area: string) => ({
+      Code: 0,
+      Data: {
+        Response: {
+          Projects: [{ ProjectId: 'pages-1', Name: 'my-site', Area, CustomDomains: [] }],
+          TotalCount: 1,
+        },
+      },
+    });
+
+    listed(fakePlatform(), {}).on('POST', /pages-api/, projects('global'));
+    const mainland = await checkDomain(pages.id, { apex: 'ift.onl', subdomain: 'test3' }, signal);
+    expect(mainland.conflicts[0]).toEqual({
+      blocking: false,
+      ask: true,
+      message: expect.stringContaining('test3.ift.onl 的后缀 .onl 不在常见的可备案后缀里'),
+    });
+    expect(checkSummary(mainland, { asked: false })).not.toContain('可备案');
+    expect(checkSummary(mainland)).toContain('可备案');
+
+    listed(fakePlatform(), {}).on('POST', /pages-api/, projects('overseas'));
+    const overseas = await checkDomain(pages.id, { apex: 'ift.onl', subdomain: 'test3' }, signal);
+    expect(overseas.conflicts.some((conflict) => conflict.ask)).toBe(false);
+
+    listed(fakePlatform(), {}).on('POST', /pages-api/, projects('mainland'));
+    const filable = await checkDomain(
+      pages.id,
+      { apex: 'madproducer.top', subdomain: 'test2' },
+      signal,
+    );
+    expect(filable.conflicts.some((conflict) => conflict.ask)).toBe(false);
   });
 
   it('lets @ bind the main domain and only notes records that already point at the platform or come from a wildcard', async () => {
@@ -771,7 +892,9 @@ describe('domainStatus', () => {
       checked: ['Delion Bot 里登记的网站', 'Cloudflare 上已绑定的域名', '公共 DNS 解析'],
     });
     expect(pendingDomains(worker.id)).toEqual(['test.example.test']);
-    expect(findSite(worker.id)?.pendingDomain).toBe('test.example.test');
+    expect(findSite(worker.id)?.pendingDomains).toEqual([
+      { domain: 'test.example.test', state: 'pending' },
+    ]);
 
     const waiting = await domainStatus(worker.id, signal);
     expect(waiting).toEqual([
@@ -782,8 +905,28 @@ describe('domainStatus', () => {
 
     expect((await domainStatus(worker.id, signal))[0]).toMatchObject({ state: 'active' });
     expect(findSite(worker.id)?.customDomain).toBe('test.example.test');
-    expect(findSite(worker.id)?.pendingDomain).toBeNull();
+    expect(findSite(worker.id)?.pendingDomains).toEqual([]);
     expect(pendingDomains(worker.id)).toEqual([]);
+  });
+
+  it('remembers every domain that is still waiting, not only the first', async () => {
+    const worker = site('cloudflare', 'my-site');
+    fakePlatform().on(
+      'GET',
+      `${cloudflare}/accounts/acct-test/workers/domains?service=my-site`,
+      ok([
+        { hostname: 'test1.example.test', enabled: true },
+        { hostname: 'test2.example.test', enabled: true },
+      ]),
+    );
+
+    await domainStatus(worker.id, signal);
+
+    expect(findSite(worker.id)?.pendingDomains).toEqual([
+      { domain: 'test1.example.test', state: 'pending' },
+      { domain: 'test2.example.test', state: 'pending' },
+    ]);
+    expect(pendingDomains(worker.id)).toEqual(['test1.example.test', 'test2.example.test']);
   });
 
   it('remembers a domain the platform lists as pending, and forgets it once the platform drops it', async () => {
@@ -796,9 +939,11 @@ describe('domainStatus', () => {
       .on('GET', `${netlify}/dns_zones`, []);
 
     expect((await domainStatus(netlifySite.id, signal))[0]).toMatchObject({ state: 'pending' });
-    expect(findSite(netlifySite.id)?.pendingDomain).toBe('blog.example.test');
+    expect(findSite(netlifySite.id)?.pendingDomains).toEqual([
+      { domain: 'blog.example.test', state: 'pending' },
+    ]);
 
     expect(await domainStatus(netlifySite.id, signal)).toEqual([]);
-    expect(findSite(netlifySite.id)?.pendingDomain).toBeNull();
+    expect(findSite(netlifySite.id)?.pendingDomains).toEqual([]);
   });
 });

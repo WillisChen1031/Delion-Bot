@@ -9,8 +9,7 @@ export const deploySchema: Schema = {
       project_ref TEXT NOT NULL,
       url TEXT NOT NULL,
       custom_domain TEXT,
-      pending_domain TEXT,
-      pending_state TEXT,
+      pending_domains TEXT,
       workspace_dir TEXT NOT NULL,
       project_id TEXT,
       session_id TEXT,
@@ -26,6 +25,12 @@ export const deploySchema: Schema = {
     },
     '20261217-site-pending-state': (db) => {
       db.exec('ALTER TABLE deployed_sites ADD COLUMN pending_state TEXT');
+    },
+    '20261218-site-pending-domains': (db) => {
+      db.exec(`ALTER TABLE deployed_sites ADD COLUMN pending_domains TEXT;
+        UPDATE deployed_sites SET pending_domains = json_array(json_object('domain', pending_domain, 'state', CASE pending_state WHEN 'certificate' THEN 'certificate' ELSE 'pending' END)) WHERE pending_domain IS NOT NULL;
+        ALTER TABLE deployed_sites DROP COLUMN pending_domain;
+        ALTER TABLE deployed_sites DROP COLUMN pending_state;`);
     },
   },
 };

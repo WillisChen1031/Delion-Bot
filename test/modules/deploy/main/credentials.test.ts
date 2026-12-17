@@ -5,8 +5,10 @@ import {
   credentialFor,
   credentialStatus,
   DEFAULT_NAMESPACE,
+  removeCertificateKey,
   removeCredential,
   resolveProvider,
+  saveCertificateKey,
   saveCredential,
   setDefaultProvider,
 } from '../../../../src/modules/deploy/main/credentials';
@@ -35,6 +37,7 @@ describe('saveCredential', () => {
         'edgeone-china': false,
       },
       defaultProvider: 'vercel',
+      certificateKey: { edgeone: false, 'edgeone-china': false },
     });
     expect(credentialFor('vercel')).toEqual({ token: 'fake-vercel-token' });
   });
@@ -96,6 +99,7 @@ it('keeps the default on a configured platform and clears it when that credentia
       'edgeone-china': false,
     },
     defaultProvider: null,
+    certificateKey: { edgeone: false, 'edgeone-china': false },
   });
   removeCredential('netlify');
   expect(hostPorts().secrets.read(CREDENTIALS_NAMESPACE)).toBeNull();
@@ -128,6 +132,65 @@ describe('resolveProvider', () => {
     expect(() => resolveProvider()).toThrow('没有默认平台');
     expect(resolveProvider('vercel')).toBe('vercel');
     expect(() => resolveProvider('cloudflare')).toThrow('Cloudflare');
+  });
+});
+
+describe('saveCertificateKey', () => {
+  const key = { secretId: 'fake-secret-id', secretKey: 'fake-secret-key' };
+
+  it('needs the EdgeOne token first', async () => {
+    const check = vi.fn(async () => []);
+    await expect(saveCertificateKey({ provider: 'edgeone-china', ...key }, check)).rejects.toThrow(
+      '请先添加 EdgeOne 中国站 的 API Token',
+    );
+    expect(check).not.toHaveBeenCalled();
+  });
+
+  it('checks the key, keeps it when the token is replaced and drops it on its own', async () => {
+    await saveCredential(
+      { provider: 'edgeone-china', token: 'fake-edgeone', area: 'mainland' },
+      accept,
+    );
+    const gap = {
+      name: 'teo:DescribeHostCertificates',
+      need: '自动申请证书时',
+      why: '',
+      required: false,
+    };
+    const check = vi.fn(async () => [gap]);
+    const saved = await saveCertificateKey({ provider: 'edgeone-china', ...key }, check);
+    expect(check).toHaveBeenCalledWith('edgeone-china', {
+      token: 'fake-edgeone',
+      area: 'mainland',
+      certificateKey: key,
+    });
+    expect(saved.gaps).toEqual([gap]);
+    expect(saved.status.certificateKey).toEqual({ edgeone: false, 'edgeone-china': true });
+    expect(JSON.stringify(saved.status)).not.toContain('fake-secret');
+
+    await saveCredential(
+      { provider: 'edgeone-china', token: 'fake-edgeone-2', area: 'global' },
+      accept,
+    );
+    expect(credentialFor('edgeone-china')).toEqual({
+      token: 'fake-edgeone-2',
+      area: 'global',
+      certificateKey: key,
+    });
+
+    expect(removeCertificateKey('edgeone-china').certificateKey['edgeone-china']).toBe(false);
+    expect(credentialFor('edgeone-china')).toEqual({ token: 'fake-edgeone-2', area: 'global' });
+  });
+
+  it('saves nothing when the key is refused', async () => {
+    await saveCredential({ provider: 'edgeone', token: 'fake-edgeone', area: 'overseas' }, accept);
+    const check = vi.fn(async () => {
+      throw new Error('腾讯云不认这个 API 密钥');
+    });
+    await expect(saveCertificateKey({ provider: 'edgeone', ...key }, check)).rejects.toThrow(
+      '腾讯云不认这个 API 密钥',
+    );
+    expect(credentialStatus().certificateKey.edgeone).toBe(false);
   });
 });
 

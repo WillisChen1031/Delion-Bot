@@ -2,13 +2,17 @@ import { z } from 'zod';
 import { emit, hostPorts } from '../../../core/ports';
 import { toolError } from '../../../core/capabilities/domain-tools';
 import {
+  certificateKeyInput,
   credentialInput,
   deployContract,
+  edgeoneProviders,
   providerNames,
   siteProvider,
   siteProviders,
+  type CertificateKeyInput,
   type CredentialInput,
   type CredentialStatus,
+  type EdgeOneProvider,
   type PermissionGap,
   type SavedCredential,
   type SiteProvider,
@@ -55,6 +59,9 @@ export function credentialStatus(): CredentialStatus {
       siteProviders.map((name) => [name, Boolean(current[name])]),
     ) as Record<SiteProvider, boolean>,
     defaultProvider: defaultProvider(),
+    certificateKey: Object.fromEntries(
+      edgeoneProviders.map((name) => [name, Boolean(current[name]?.certificateKey)]),
+    ) as Record<EdgeOneProvider, boolean>,
   };
 }
 
@@ -76,10 +83,46 @@ export async function saveCredential(
   await verify(provider, clean).catch((error: unknown) => {
     if (!gaps.some((gap) => gap.required)) throw error;
   });
-  write({ ...read(), [provider]: clean });
+  const previous = read()[provider];
+  const kept =
+    previous &&
+    'certificateKey' in previous &&
+    previous.certificateKey &&
+    !('certificateKey' in clean)
+      ? { certificateKey: previous.certificateKey }
+      : {};
+  write({ ...read(), [provider]: { ...clean, ...kept } });
   if (!defaultProvider()) hostPorts().secrets.write(DEFAULT_NAMESPACE, provider);
   changed();
   return { gaps, status: credentialStatus() };
+}
+
+export async function saveCertificateKey(
+  input: CertificateKeyInput,
+  check: (
+    provider: EdgeOneProvider,
+    credential: Credential<EdgeOneProvider>,
+  ) => Promise<PermissionGap[]>,
+): Promise<SavedCredential> {
+  const { provider, ...key } = certificateKeyInput.parse(input);
+  const saved = read()[provider];
+  if (!saved)
+    throw new Error(`请先添加 ${providerNames[provider]} 的 API Token，再填腾讯云 API 密钥。`);
+  const next = { ...saved, certificateKey: key };
+  const gaps = await check(provider, next);
+  write({ ...read(), [provider]: next });
+  changed();
+  return { gaps, status: credentialStatus() };
+}
+
+export function removeCertificateKey(provider: EdgeOneProvider): CredentialStatus {
+  const saved = read()[provider];
+  if (saved?.certificateKey) {
+    const { certificateKey: _, ...rest } = saved;
+    write({ ...read(), [provider]: rest });
+    changed();
+  }
+  return credentialStatus();
 }
 
 export function removeCredential(provider: SiteProvider): CredentialStatus {

@@ -115,7 +115,7 @@ export async function prepareDeploy(
     provider !== 'edgeone' &&
     provider !== 'edgeone-china' &&
     !existing?.customDomain &&
-    !existing?.pendingDomain
+    !existing?.pendingDomains.length
   )
     notices.push(
       `${providerNames[provider]} 的默认域名在中国大陆可能无法直连，可在平台绑定自定义域名。`,

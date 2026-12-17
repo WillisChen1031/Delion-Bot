@@ -23,15 +23,18 @@ import { SettingRow } from '../../../ui/SettingRow';
 import { SettingsGroup } from '../../../ui/SettingsGroup';
 import { StatusPill } from '../../../ui/StatusPill';
 import {
+  certificatePolicy,
   edgeoneAreas,
+  isEdgeOne,
   providerNames,
   siteProviders,
   type CredentialInput,
   type CredentialStatus,
+  type EdgeOneProvider,
   type SiteProvider,
 } from '../contract';
 import { credentialsKey, deployClient, useCredentialStatus } from './client';
-import { edgeoneAreaNotes, guides, type Guide } from './guides';
+import { certificateKeyGuides, edgeoneAreaNotes, guides, type Guide } from './guides';
 import { PermissionGaps } from './PermissionGaps';
 
 const accountIdPlace = 'Account ID 在 Cloudflare 的 Workers & Pages 页面 Account Details 里。';
@@ -54,6 +57,7 @@ export function CredentialsPanel() {
   const status = useCredentialStatus();
   const [editing, setEditing] = useState<SiteProvider | null>(null);
   const [removing, setRemoving] = useState<SiteProvider | null>(null);
+  const [keying, setKeying] = useState<EdgeOneProvider | null>(null);
   const setDefault = useCredentialMutation((provider: SiteProvider | null) =>
     deployClient.setDefault(provider),
   );
@@ -111,6 +115,11 @@ export function CredentialsPanel() {
                     <StatusPill size="sm" tone={data.configured[provider] ? 'green' : 'neutral'}>
                       {data.configured[provider] ? '已保存' : '未配置'}
                     </StatusPill>
+                    {isEdgeOne(provider) && data.certificateKey[provider] && (
+                      <StatusPill size="sm" tone="green">
+                        自动申请证书
+                      </StatusPill>
+                    )}
                   </span>
                 }
               >
@@ -118,6 +127,11 @@ export function CredentialsPanel() {
                   <Button onClick={() => setEditing(provider)} size="sm" variant="secondary">
                     {data.configured[provider] ? '更换' : '添加'}
                   </Button>
+                  {isEdgeOne(provider) && data.configured[provider] && (
+                    <Button onClick={() => setKeying(provider)} size="sm" variant="secondary">
+                      {data.certificateKey[provider] ? '证书密钥' : '自动申请证书'}
+                    </Button>
+                  )}
                   {data.configured[provider] && (
                     <Button onClick={() => setRemoving(provider)} size="sm" variant="ghost">
                       移除
@@ -130,12 +144,19 @@ export function CredentialsPanel() {
         </>
       )}
       {editing && <CredentialDialog onClose={() => setEditing(null)} provider={editing} />}
+      {keying && data && (
+        <CertificateKeyDialog
+          onClose={() => setKeying(null)}
+          provider={keying}
+          saved={data.certificateKey[keying]}
+        />
+      )}
       <ConfirmDialog
         busy={remove.isPending}
         confirmLabel="移除"
         description={
           removing
-            ? `这台电脑上保存的 ${providerNames[removing]} 凭据会被删除。已经发布的网站不受影响，但之后无法从这里更新或删除它们，直到重新添加凭据。`
+            ? `这台电脑上保存的 ${providerNames[removing]} 凭据会被删除${isEdgeOne(removing) && data?.certificateKey[removing] ? '，填的腾讯云 API 密钥也一起删除' : ''}。已经发布的网站不受影响，但之后无法从这里更新或删除它们，直到重新添加凭据。`
             : ''
         }
         destructive
@@ -369,6 +390,135 @@ function GuideDetails({ guide }: { guide: Guide }) {
           <p className="text-ink-2">{guide.access}</p>
         </section>
       )}
+      {guide.caveat && (
+        <section className="grid gap-2">
+          <h3 className="text-ui-headline text-ink">注意</h3>
+          <p className="text-ink-2">{guide.caveat}</p>
+        </section>
+      )}
     </div>
+  );
+}
+
+function CertificateKeyDialog({
+  provider,
+  saved,
+  onClose,
+}: {
+  provider: EdgeOneProvider;
+  saved: boolean;
+  onClose: () => void;
+}) {
+  const name = providerNames[provider];
+  const guide = certificateKeyGuides[provider];
+  const [secretId, setSecretId] = useState('');
+  const [secretKey, setSecretKey] = useState('');
+  const [copied, setCopied] = useState<'done' | 'failed' | null>(null);
+  const cache = useQueryClient();
+  const save = useMutation({
+    mutationFn: () => deployClient.saveCertificateKey({ provider, secretId, secretKey }),
+    onSuccess: (result) => cache.setQueryData(credentialsKey, result.status),
+  });
+  const remove = useMutation({
+    mutationFn: () => deployClient.removeCertificateKey(provider),
+    onSuccess: (next) => {
+      cache.setQueryData(credentialsKey, next);
+      onClose();
+    },
+  });
+  const open = useMutation({ mutationFn: () => deployClient.openCertificateKeyPage(provider) });
+  const busy = save.isPending || remove.isPending;
+  const ready = secretId.trim() && secretKey.trim();
+  const reset = () => (save.isError || save.isSuccess) && save.reset();
+  const copy = () =>
+    navigator.clipboard.writeText(certificatePolicy).then(
+      () => setCopied('done'),
+      () => setCopied('failed'),
+    );
+  return (
+    <Dialog onOpenChange={(next) => !next && !busy && onClose()} open>
+      <DialogContent size="lg">
+        <DialogHeader>
+          <DialogTitle>{name} · 自动申请证书</DialogTitle>
+          <DialogClose aria-label={`关闭 ${name} 证书密钥`} disabled={busy} />
+        </DialogHeader>
+        <DialogDescription>
+          {guide.summary}
+          {saved && ' 现在已经填了密钥，重新填写会替换它。'}
+        </DialogDescription>
+        <div className="mt-2 flex flex-wrap gap-2">
+          <Button onClick={() => open.mutate()} size="sm" type="button" variant="secondary">
+            打开腾讯云访问管理
+            <ArrowUpRightIcon />
+          </Button>
+          <Button onClick={() => void copy()} size="sm" type="button" variant="secondary">
+            {copied === 'done' ? '已复制权限策略' : '复制权限策略'}
+          </Button>
+        </div>
+        {open.error && <ErrorText>{errorMessage(open.error)}</ErrorText>}
+        {copied === 'failed' && (
+          <ErrorText>没能复制。策略内容是：{certificatePolicy.replace(/\s+/g, ' ')}</ErrorText>
+        )}
+        <GuideDetails guide={guide} />
+        <form
+          className="mt-4 grid gap-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!busy && ready)
+              save.mutate(undefined, {
+                onSuccess: (result) => {
+                  if (!result.gaps.length) onClose();
+                },
+              });
+          }}
+        >
+          <Field label="SecretId">
+            <Input
+              aria-label={`${name} SecretId`}
+              autoComplete="off"
+              autoFocus
+              disabled={busy}
+              type="password"
+              value={secretId}
+              onChange={(event) => {
+                setSecretId(event.target.value);
+                reset();
+              }}
+            />
+          </Field>
+          <Field label="SecretKey">
+            <Input
+              aria-label={`${name} SecretKey`}
+              autoComplete="off"
+              disabled={busy}
+              type="password"
+              value={secretKey}
+              onChange={(event) => {
+                setSecretKey(event.target.value);
+                reset();
+              }}
+            />
+          </Field>
+          {save.data && (
+            <PermissionGaps result={save.data} subject="这个密钥" where="腾讯云访问管理里" />
+          )}
+          {save.error && <ErrorText>{errorMessage(save.error)}</ErrorText>}
+          {remove.error && <ErrorText>{errorMessage(remove.error)}</ErrorText>}
+          <DialogFooter className="mt-0">
+            {saved && (
+              <Button disabled={busy} onClick={() => remove.mutate()} type="button" variant="ghost">
+                移除密钥
+              </Button>
+            )}
+            <Button disabled={busy} onClick={onClose} type="button" variant="secondary">
+              {save.data ? '完成' : '取消'}
+            </Button>
+            <Button disabled={busy || !ready} type="submit" variant="accent">
+              {save.isPending ? '正在验证…' : '验证并保存'}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }

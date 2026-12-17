@@ -14,7 +14,9 @@ import {
   CREDENTIALS_NAMESPACE,
   DEFAULT_NAMESPACE,
   credentialStatus,
+  removeCertificateKey,
   removeCredential,
+  saveCertificateKey,
   saveCredential,
   setDefaultProvider,
 } from './main/credentials';
@@ -25,13 +27,20 @@ import {
   runDeploy,
   siteDeployer,
 } from './main/deploy';
-import { bindDomain, checkDomain, domainOptions, domainStatus } from './main/domains';
+import {
+  bindDomain,
+  certificateZones,
+  checkDomain,
+  domainOptions,
+  domainStatus,
+} from './main/domains';
+import { checkCertificateKey } from './main/domains/edgeone-certificate';
 import { DeployError, plainCredentialRefusal } from './main/errors';
 import { visitorLink } from './main/links';
 import { permissionGaps } from './main/permissions';
 import { getSite, listSites } from './main/registry';
 import { removeSite } from './main/remove';
-import { openTokenPage } from './main/token-pages';
+import { openCertificateKeyPage, openTokenPage } from './main/token-pages';
 
 export type { DeployedSite };
 
@@ -194,5 +203,22 @@ export const deployModule = defineModule({
       }
     },
     openTokenPage,
+    async saveCertificateKey(input) {
+      const signal = AbortSignal.timeout(30_000);
+      try {
+        return await saveCertificateKey(input, async (provider, credential) =>
+          checkCertificateKey(
+            provider,
+            credential.certificateKey!,
+            await certificateZones(provider, signal),
+            signal,
+          ),
+        );
+      } catch (error) {
+        throw described(error, input.provider);
+      }
+    },
+    removeCertificateKey,
+    openCertificateKeyPage,
   }),
 });

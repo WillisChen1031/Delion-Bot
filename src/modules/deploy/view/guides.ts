@@ -1,4 +1,4 @@
-import type { SiteProvider } from '../contract';
+import type { EdgeOneProvider, SiteProvider } from '../contract';
 
 export interface Permission {
   name: string;
@@ -11,6 +11,7 @@ export interface Guide {
   permissions: Permission[];
   steps: string[];
   access?: string;
+  caveat?: string;
 }
 
 const edgeonePermissions: Permission[] = [
@@ -110,3 +111,55 @@ export const edgeoneAreaNotes = {
   overseas: '中国大陆以外能直接打开默认域名，大陆网络返回 401。绑定自定义域名不用备案。',
   mainland: previewOnly,
 } as const;
+
+const certificatePermissions: Permission[] = [
+  {
+    name: 'teo:DescribeHostCertificates',
+    need: '必需',
+    why: '只读：查域名现在的证书状态，保存密钥时也用它检查权限。',
+  },
+  {
+    name: 'teo:ModifyHostsCertificate',
+    need: '必需',
+    why: '给「只差 HTTPS 证书」的域名申请并部署 EdgeOne 免费证书。你自己上传的证书不会被替换。',
+  },
+  {
+    name: '资源范围',
+    need: '可选',
+    why: '策略里的 "*" 是这个账号下所有 EdgeOne 站点。只想授权一个站点，就把它换成 qcs::teo::uin/主账号 ID:zone/站点 ID（站点 ID 形如 zone-xxxx，在 EdgeOne 控制台的站点列表里）。',
+  },
+];
+
+const untested =
+  'Pages 项目的自定义域名能不能这样申请证书还没实测；申请不了时，状态里会说明原因，并提示到控制台「域名管理」手动申请。';
+
+export const certificateKeyGuides: Record<EdgeOneProvider, Guide> = {
+  'edgeone-china': {
+    summary:
+      '可选。填了以后，自定义域名到「只差 HTTPS 证书」时，Delion Bot 会用它自动申请 EdgeOne 免费证书。建议用只有这两个权限的子用户密钥，不要用主账号密钥。',
+    permissions: certificatePermissions,
+    steps: [
+      '点上面的按钮打开腾讯云「访问管理」，左侧选「策略」，点「新建自定义策略」，选「按策略语法创建」，模板选「空白模板」，点「下一步」。',
+      '「策略名称」填 DelionBotEdgeOneCertificate。点下面的「复制权限策略」，把「策略内容」里原有的内容全部换成复制的这段，点「完成」。',
+      '左侧选「用户」›「用户列表」，点「新建用户」，选「自定义创建」，类型选「可访问资源并接收消息」，点「下一步」。',
+      '填「用户名」，「访问方式」只勾「编程访问」，点「下一步」。',
+      '在策略列表里搜 DelionBotEdgeOneCertificate 并勾上，点「下一步」，再点「完成」。',
+      '复制页面上的 SecretId 和 SecretKey（SecretKey 只在这里显示一次），粘贴到下面。',
+    ],
+    caveat: untested,
+  },
+  edgeone: {
+    summary:
+      '可选。填了以后，自定义域名到「只差 HTTPS 证书」时，Delion Bot 会用它自动申请 EdgeOne 免费证书。要用国际站账号的密钥，建议用只有这两个权限的子用户。',
+    permissions: certificatePermissions,
+    steps: [
+      '用国际站账号点上面的按钮打开「CAM」，左侧选「Policies」，点「Create Custom Policy」，选「Create by Policy Syntax」，模板选「Blank Template」，点「Next」。',
+      '「Policy Name」填 DelionBotEdgeOneCertificate。点下面的「复制权限策略」，把「Policy Content」里原有的内容全部换成复制的这段，点「Complete」。',
+      '左侧选「Users」›「User List」，点「Create User」，选「Custom Creation」，类型选可访问资源的那一项，点「Next」。',
+      '填用户名，访问方式只勾「Programmatic Access」，点「Next」。',
+      '在策略列表里搜 DelionBotEdgeOneCertificate 并勾上，点「Next」，再点「Complete」。',
+      '复制页面上的 SecretId 和 SecretKey（SecretKey 只在这里显示一次），粘贴到下面。',
+    ],
+    caveat: untested,
+  },
+};

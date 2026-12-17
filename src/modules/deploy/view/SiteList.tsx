@@ -73,6 +73,19 @@ const accessPill: Record<
 
 const isPreview = (site: DeployedSite) => site.lastState.access?.kind === 'preview';
 
+const previewOnly = (site: DeployedSite) => isPreview(site) && !site.customDomain;
+
+function shownAccess(site: DeployedSite) {
+  const access = site.lastState.access;
+  if (!access) return null;
+  if (access.kind === 'preview' && site.customDomain)
+    return {
+      pill: { label: '自定义域名可打开', tone: 'green' as const },
+      note: `访客用自定义域名 ${site.customDomain} 打开。EdgeOne 的默认域名仍然不能直接打开（会返回 401）。`,
+    };
+  return { pill: accessPill[access.kind], note: access.note };
+}
+
 function expiry(expiresAt: string | null) {
   return expiresAt ? `约 3 小时内有效，到 ${timeFormat.format(new Date(expiresAt))} 失效` : '';
 }
@@ -89,7 +102,7 @@ async function copyLink(site: DeployedSite) {
     showToast({
       variant: 'error',
       title: '复制失败',
-      description: isPreview(site) ? errorMessage(error) : `请手动复制：${site.url}`,
+      description: previewOnly(site) ? errorMessage(error) : `请手动复制：${site.url}`,
     });
   }
 }
@@ -107,9 +120,12 @@ function matches(site: DeployedSite, query: string) {
   const term = query.trim().toLocaleLowerCase();
   return (
     !term ||
-    [site.name, site.url, site.customDomain ?? '', site.pendingDomain ?? ''].some((value) =>
-      value.toLocaleLowerCase().includes(term),
-    )
+    [
+      site.name,
+      site.url,
+      site.customDomain ?? '',
+      ...site.pendingDomains.map((entry) => entry.domain),
+    ].some((value) => value.toLocaleLowerCase().includes(term))
   );
 }
 
@@ -197,8 +213,9 @@ function SiteRow({
 }) {
   const state = site.lastState;
   const size = formatBytes(state.totalBytes);
-  const access = state.access;
+  const access = shownAccess(site);
   const preview = isPreview(site);
+  const waiting = site.pendingDomains.filter((entry) => entry.domain !== site.customDomain);
   return (
     <Card className="grid min-w-0 gap-3 shadow-hairline" variant="surface">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -210,8 +227,8 @@ function SiteRow({
           已发布
         </StatusPill>
         {access && (
-          <StatusPill size="sm" tone={accessPill[access.kind].tone}>
-            {accessPill[access.kind].label}
+          <StatusPill size="sm" tone={access.pill.tone}>
+            {access.pill.label}
           </StatusPill>
         )}
         {state.findings.length > 0 && (
@@ -250,17 +267,22 @@ function SiteRow({
             <dd className="min-w-0 text-ink-2">{access.note}</dd>
           </>
         )}
-        {site.pendingDomain && site.pendingDomain !== site.customDomain ? (
+        {waiting.length ? (
           <>
-            <dt className="text-ink-2">自定义域名</dt>
-            <dd className="min-w-0 truncate text-ink-2">
-              <span className="text-ink">{site.pendingDomain}</span> ·{' '}
-              {domainStateLabels[site.pendingState ?? 'pending']}
-              {site.customDomain
-                ? ''
-                : site.pendingState === 'certificate'
-                  ? '，证书好了以后网址改用它'
-                  : '，生效后网址改用它'}
+            <dt className="text-ink-2">{site.customDomain ? '待生效的域名' : '自定义域名'}</dt>
+            <dd className="grid min-w-0 gap-0.5 text-ink-2">
+              {waiting.map((entry) => (
+                <span className="min-w-0 truncate" key={entry.domain}>
+                  <span className="text-ink">{entry.domain}</span> ·{' '}
+                  {domainStateLabels[entry.state]}
+                  {site.customDomain || waiting.length > 1
+                    ? ''
+                    : entry.state === 'certificate'
+                      ? '，证书好了以后网址改用它'
+                      : '，生效后网址改用它'}
+                </span>
+              ))}
+              {!site.customDomain && waiting.length > 1 && <span>先生效的那个会成为网址。</span>}
             </dd>
           </>
         ) : (
@@ -282,13 +304,13 @@ function SiteRow({
         </dd>
       </dl>
       <div className="flex flex-wrap gap-2">
-        {preview && (
+        {previewOnly(site) && (
           <Button onClick={() => void openPreview(site)} size="sm" variant="secondary">
             打开预览链接
           </Button>
         )}
         <Button onClick={() => void copyLink(site)} size="sm" variant="secondary">
-          {preview ? '复制预览链接' : '复制链接'}
+          {previewOnly(site) ? '复制预览链接' : '复制链接'}
         </Button>
         <Button onClick={onUpdate} size="sm" variant="secondary">
           更新

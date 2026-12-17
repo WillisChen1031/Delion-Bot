@@ -3,7 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 const openExternal = vi.hoisted(() => vi.fn(async (_url: string) => {}));
 vi.mock('electron', () => ({ shell: { openExternal } }));
 
-const { openTokenPage } = await import('../../../../src/modules/deploy/main/token-pages');
+const { openCertificateKeyPage, openTokenPage } =
+  await import('../../../../src/modules/deploy/main/token-pages');
 
 type Input = Parameters<typeof openTokenPage>[0];
 
@@ -46,5 +47,19 @@ describe('openTokenPage', () => {
   it('opens the Netlify create form itself', async () => {
     const url = await opened('netlify');
     expect(url.pathname).toBe('/user/applications/personal');
+  });
+});
+
+describe('openCertificateKeyPage', () => {
+  it('opens Tencent Cloud access management on the site the EdgeOne token belongs to', async () => {
+    const cases: [Parameters<typeof openCertificateKeyPage>[0], string][] = [
+      ['edgeone', 'https://console.tencentcloud.com/cam'],
+      ['edgeone-china', 'https://console.cloud.tencent.com/cam'],
+    ];
+    for (const [input, page] of cases) {
+      openExternal.mockClear();
+      await openCertificateKeyPage(input);
+      expect(openExternal).toHaveBeenCalledWith(page);
+    }
   });
 });

@@ -1,5 +1,5 @@
 import { shell } from 'electron';
-import type { SiteProvider } from '../contract';
+import type { EdgeOneProvider, SiteProvider } from '../contract';
 
 const tokenPages = {
   cloudflare:
@@ -12,4 +12,13 @@ const tokenPages = {
 
 export function openTokenPage(provider: SiteProvider) {
   return shell.openExternal(tokenPages[provider]);
+}
+
+export const certificateKeyPages = {
+  edgeone: 'https://console.tencentcloud.com/cam',
+  'edgeone-china': 'https://console.cloud.tencent.com/cam',
+} satisfies Record<EdgeOneProvider, string>;
+
+export function openCertificateKeyPage(provider: EdgeOneProvider) {
+  return shell.openExternal(certificateKeyPages[provider]);
 }

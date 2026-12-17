@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { certificateActions } from '../../../../src/modules/deploy/contract';
 import { permissionNames } from '../../../../src/modules/deploy/main/permissions';
-import { guides } from '../../../../src/modules/deploy/view/guides';
+import { certificateKeyGuides, guides } from '../../../../src/modules/deploy/view/guides';
 
 const providers = {
   cloudflareScripts: 'cloudflare',
@@ -43,5 +44,15 @@ describe('credential guides', () => {
     expect(rows('vercel')).toEqual([permissionNames.vercelScope, permissionNames.vercelRole]);
     expect(rows('edgeone')).toContain(permissionNames.edgeoneSubAccount);
     expect(rows('edgeone-china')).toContain(permissionNames.edgeoneSubAccount);
+  });
+});
+
+describe('Tencent Cloud key guides', () => {
+  it('name exactly the actions the copied policy grants and say Pages domains are untested', () => {
+    for (const guide of Object.values(certificateKeyGuides)) {
+      const names = guide.permissions.map((permission) => permission.name).join('\n');
+      for (const action of certificateActions) expect(names).toContain(action);
+      expect(guide.caveat).toContain('还没实测');
+    }
   });
 });

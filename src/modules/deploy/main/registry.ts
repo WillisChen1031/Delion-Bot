@@ -4,6 +4,7 @@ import { toolError } from '../../../core/capabilities/domain-tools';
 import {
   deployContract,
   siteProvider,
+  siteSchema,
   siteStateSchema,
   type DeployedSite,
   type SiteProvider,
@@ -17,8 +18,7 @@ interface Row {
   project_ref: string;
   url: string;
   custom_domain: string | null;
-  pending_domain: string | null;
-  pending_state: string | null;
+  pending_domains: string | null;
   workspace_dir: string;
   project_id: string | null;
   session_id: string | null;
@@ -28,9 +28,24 @@ interface Row {
 }
 
 const columns =
-  'id, provider, name, project_ref, url, custom_domain, pending_domain, pending_state, workspace_dir, project_id, session_id, last_state, created_at, updated_at';
+  'id, provider, name, project_ref, url, custom_domain, pending_domains, workspace_dir, project_id, session_id, last_state, created_at, updated_at';
 
 const database = () => hostPorts().database();
+
+type PendingDomain = DeployedSite['pendingDomains'][number];
+
+const pendingList = siteSchema.shape.pendingDomains;
+
+function pending(raw: string | null): PendingDomain[] {
+  if (!raw) return [];
+  try {
+    return pendingList.parse(JSON.parse(raw));
+  } catch {
+    return [];
+  }
+}
+
+const stored = (list: PendingDomain[]) => (list.length ? JSON.stringify(list) : null);
 
 function site(row: Row): DeployedSite {
   return {
@@ -40,12 +55,7 @@ function site(row: Row): DeployedSite {
     projectRef: row.project_ref,
     url: row.url,
     customDomain: row.custom_domain,
-    pendingDomain: row.pending_domain,
-    pendingState: row.pending_domain
-      ? row.pending_state === 'certificate'
-        ? 'certificate'
-        : 'pending'
-      : null,
+    pendingDomains: pending(row.pending_domains),
     workspaceDir: row.workspace_dir,
     projectId: row.project_id,
     sessionId: row.session_id,
@@ -132,16 +142,13 @@ export function recordDeployment(deployment: Deployment): DeployedSite {
         id,
       );
     else
-      db.prepare(
-        `INSERT INTO deployed_sites (${columns}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      ).run(
+      db.prepare(`INSERT INTO deployed_sites (${columns}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
         id,
         deployment.provider,
         deployment.name,
         deployment.projectRef,
         deployment.url,
         deployment.customDomain,
-        null,
         null,
         deployment.workspaceDir,
         deployment.projectId,
@@ -161,18 +168,35 @@ export function setCustomDomain(id: string, domain: string | null): void {
   emit(deployContract, 'sites', undefined);
 }
 
-export function setPendingDomain(
-  id: string,
-  domain: string | null,
-  state: 'pending' | 'certificate' = 'pending',
-): void {
+export function setPendingDomains(id: string, list: PendingDomain[]): void {
   const saved = findSite(id);
-  const next = domain ? state : null;
-  if (saved?.pendingDomain === domain && saved.pendingState === next) return;
+  const next = list.filter(
+    (entry, index) => list.findIndex((other) => other.domain === entry.domain) === index,
+  );
+  if (saved && stored(saved.pendingDomains) === stored(next)) return;
   database()
-    .prepare('UPDATE deployed_sites SET pending_domain=?, pending_state=? WHERE id=?')
-    .run(domain, next, id);
+    .prepare('UPDATE deployed_sites SET pending_domains=? WHERE id=?')
+    .run(stored(next), id);
   emit(deployContract, 'sites', undefined);
+}
+
+export function setPendingDomain(id: string, domain: string, state: PendingDomain['state']) {
+  const saved = findSite(id)?.pendingDomains ?? [];
+  const index = saved.findIndex((entry) => entry.domain === domain);
+  setPendingDomains(
+    id,
+    index < 0
+      ? [...saved, { domain, state }]
+      : saved.map((entry, at) => (at === index ? { domain, state } : entry)),
+  );
+}
+
+export function clearPendingDomain(id: string, domain: string) {
+  const saved = findSite(id)?.pendingDomains ?? [];
+  setPendingDomains(
+    id,
+    saved.filter((entry) => entry.domain !== domain),
+  );
 }
 
 export function forgetSite(id: string): void {

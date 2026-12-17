@@ -1,7 +1,14 @@
 import { z } from 'zod';
 import type { CommandDomain } from '../../../../core/capabilities/commands';
 import { ToolError, tool } from '../../../../core/capabilities/domain-tools';
-import { checkSummary, composeDomain, domainTarget, providerNames } from '../../contract';
+import {
+  checkSummary,
+  composeDomain,
+  domainTarget,
+  isEdgeOne,
+  providerNames,
+  type SiteProvider,
+} from '../../contract';
 import {
   bindDomain,
   checkDomain,
@@ -32,12 +39,17 @@ async function onPlatform<T extends object>(
   }
 }
 
-const dnsField = (provider: keyof typeof providerNames) =>
+const dnsField = (provider: SiteProvider) =>
   provider === 'cloudflare'
     ? '域名要在这个 Cloudflare 账号里且已生效，Cloudflare 会自动添加解析记录并签发证书。'
-    : provider === 'edgeone' || provider === 'edgeone-china'
+    : isEdgeOne(provider)
       ? '绑定后需要你到域名的 DNS 服务商添加 EdgeOne 给出的记录。'
       : `域名的 DNS 在这个 ${providerNames[provider]} 账号里时，平台会自动添加解析记录；在别处时，需要你到 DNS 服务商添加绑定后给出的记录。`;
+
+const certificateField = (provider: SiteProvider) =>
+  isEdgeOne(provider) && credentialStatus().certificateKey[provider]
+    ? '已填腾讯云 API 密钥：解析生效后，Delion Bot 会自动申请 EdgeOne 免费证书并部署（免费）。'
+    : 'EdgeOne 不会自动配 HTTPS 证书：解析生效后要到控制台这个 Pages 项目的「域名管理」里申请免费证书。也可以在 设置 › 网站发布 › EdgeOne 填腾讯云 API 密钥，让 Delion Bot 自动申请。';
 
 export const deployDomain = {
   name: 'site',
@@ -47,7 +59,7 @@ export const deployDomain = {
   commands: {
     site_list: tool(
       'read',
-      'List registered websites and which publishing platforms have credentials. Run before site_deploy so the user can choose between a new site and updating one of these. customDomain is a custom domain that opens; pendingDomains are custom domains bound in the last hour that do not open yet (run site_domain_status for their state).',
+      'List registered websites and which publishing platforms have credentials. Run before site_deploy so the user can choose between a new site and updating one of these. customDomain is a custom domain that opens; pendingDomains are custom domains bound that do not open yet (run site_domain_status for their state).',
       z.object({}),
       () => {
         const status = credentialStatus();
@@ -74,13 +86,13 @@ export const deployDomain = {
     ),
     site_domain_options: tool(
       'read',
-      'Look up custom domains for a registered website: domains already bound and their state, the main domains (apex) found in the user’s configured platform accounts with how each would be bound, and the platform’s rules. Run this first, then ask the user, in this order: which main domain (list the usable ones), then what subdomain to put in front of it (@ means the main domain itself). On Netlify, Vercel and EdgeOne, also say the user can name another main domain that is not listed; on Cloudflare only a listed one works. Never suggest or pick a full hostname yourself.',
+      'Look up custom domains for a registered website: domains already bound and their state, the main domains (apex) found in the user’s configured platform accounts with how each would be bound, and the platform’s rules. Run this first, then ask the user, in this order: which main domain (list the usable ones), then what subdomain to put in front of it (@ means the main domain itself). On Netlify, Vercel and EdgeOne, also say the user can name another main domain that is not listed; on Cloudflare only a listed one works. Never suggest or pick a full hostname yourself. taken lists hostnames that other websites in this app already use or are still waiting on, on any platform: never offer one of them as an example or suggestion.',
       z.object({ siteId: z.uuid() }),
       ({ siteId }) => onPlatform(siteId, 'domains', (signal) => domainOptions(siteId, signal)),
     ),
     site_domain_check: tool(
       'read',
-      'Check a custom domain for conflicts before binding it: whether the exact hostname already has DNS records, is bound to another site or project on the platform, or is used by another site in this app. apex must be one of the main domains site_domain_options found, or on Netlify, Vercel and EdgeOne another main domain the user named; subdomain is what the user typed, or @ for the main domain itself. Run it before every site_domain_bind. If any conflict has blocking true, tell the user and do not call site_domain_bind.',
+      'Check a custom domain for conflicts before binding it: whether the exact hostname already has DNS records, is bound to another site or project on the platform, or is used by another site in this app. apex must be one of the main domains site_domain_options found, or on Netlify, Vercel and EdgeOne another main domain the user named; subdomain is what the user typed, or @ for the main domain itself. Run it before every site_domain_bind. If any conflict has blocking true, tell the user and do not call site_domain_bind. If a conflict has ask true, tell the user what it says and ask whether to go on or use another domain; call site_domain_bind only after they say to go on.',
       domainTarget.extend({ siteId: z.uuid() }),
       ({ siteId, ...target }) =>
         onPlatform(siteId, 'check', (signal) => checkDomain(siteId, target, signal)),
@@ -96,23 +108,35 @@ export const deployDomain = {
         const platform = providerNames[site.provider];
         const domain = composeDomain(target);
         const check = recentCheck(siteId, domain);
+        const asks = check?.conflicts.filter((conflict) => conflict.ask) ?? [];
         return {
           title: '绑定自定义域名',
           fields: [
+            ...(asks.length
+              ? [{ label: '请先确认', value: asks.map((conflict) => conflict.message).join(' ') }]
+              : []),
             { label: '平台', value: platform },
             { label: '网站', value: site.name },
             { label: '域名', value: domain },
             {
               label: '冲突检查',
-              value: check ? checkSummary(check) : '确认后先检查冲突，有冲突就不绑定。',
+              value: check
+                ? checkSummary(check, { asked: false })
+                : '确认后先检查冲突，有冲突就不绑定。',
             },
             { label: '解析', value: dnsPlan(site, target.apex) ?? dnsField(site.provider) },
-            ...(site.provider === 'edgeone' || site.provider === 'edgeone-china'
+            ...(isEdgeOne(site.provider)
               ? [
-                  {
-                    label: '备案',
-                    value: '加速区域含中国大陆时，这个域名必须已完成工信部备案，否则平台会拒绝。',
-                  },
+                  ...(asks.length
+                    ? []
+                    : [
+                        {
+                          label: '备案',
+                          value:
+                            '加速区域含中国大陆时，这个域名必须已完成工信部备案，否则平台会拒绝。',
+                        },
+                      ]),
+                  { label: '证书', value: certificateField(site.provider) },
                 ]
               : []),
             {

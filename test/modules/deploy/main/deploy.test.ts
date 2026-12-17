@@ -278,7 +278,7 @@ describe('an update', () => {
 
   it('does not suggest binding a domain while one is waiting for DNS', async () => {
     const site = await registered();
-    setPendingDomain(site.id, 'www.example.test');
+    setPendingDomain(site.id, 'www.example.test', 'pending');
 
     expect(bindingTip(await plan({ siteId: site.id, projectName: 'ignored-name' }))).toBe(false);
   });
