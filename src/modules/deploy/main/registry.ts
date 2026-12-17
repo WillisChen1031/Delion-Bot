@@ -17,6 +17,7 @@ interface Row {
   project_ref: string;
   url: string;
   custom_domain: string | null;
+  pending_domain: string | null;
   workspace_dir: string;
   project_id: string | null;
   session_id: string | null;
@@ -26,7 +27,7 @@ interface Row {
 }
 
 const columns =
-  'id, provider, name, project_ref, url, custom_domain, workspace_dir, project_id, session_id, last_state, created_at, updated_at';
+  'id, provider, name, project_ref, url, custom_domain, pending_domain, workspace_dir, project_id, session_id, last_state, created_at, updated_at';
 
 const database = () => hostPorts().database();
 
@@ -38,6 +39,7 @@ function site(row: Row): DeployedSite {
     projectRef: row.project_ref,
     url: row.url,
     customDomain: row.custom_domain,
+    pendingDomain: row.pending_domain,
     workspaceDir: row.workspace_dir,
     projectId: row.project_id,
     sessionId: row.session_id,
@@ -124,13 +126,14 @@ export function recordDeployment(deployment: Deployment): DeployedSite {
         id,
       );
     else
-      db.prepare(`INSERT INTO deployed_sites (${columns}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+      db.prepare(`INSERT INTO deployed_sites (${columns}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
         id,
         deployment.provider,
         deployment.name,
         deployment.projectRef,
         deployment.url,
         deployment.customDomain,
+        null,
         deployment.workspaceDir,
         deployment.projectId,
         deployment.sessionId,
@@ -146,6 +149,12 @@ export function recordDeployment(deployment: Deployment): DeployedSite {
 export function setCustomDomain(id: string, domain: string | null): void {
   if (findSite(id)?.customDomain === domain) return;
   database().prepare('UPDATE deployed_sites SET custom_domain=? WHERE id=?').run(domain, id);
+  emit(deployContract, 'sites', undefined);
+}
+
+export function setPendingDomain(id: string, domain: string | null): void {
+  if (findSite(id)?.pendingDomain === domain) return;
+  database().prepare('UPDATE deployed_sites SET pending_domain=? WHERE id=?').run(domain, id);
   emit(deployContract, 'sites', undefined);
 }
 

@@ -15,7 +15,7 @@ import {
 import { probe } from '../access';
 import { credentialFor, credentialStatus, type Credential } from '../credentials';
 import { DeployError, localFailure } from '../errors';
-import { getSite, listSites, setCustomDomain } from '../registry';
+import { findSite, getSite, listSites, setCustomDomain, setPendingDomain } from '../registry';
 import { cloudflareDomains } from './cloudflare';
 import { lookupName, type Answer } from './dns';
 import { edgeoneChinaDomains, edgeoneDomains } from './edgeone';
@@ -97,7 +97,9 @@ function acceptedFor(siteId: string) {
 }
 
 export function pendingDomains(siteId: string) {
-  return acceptedFor(siteId).map((entry) => entry.binding.domain);
+  const saved = findSite(siteId)?.pendingDomain;
+  const accepted = acceptedFor(siteId).map((entry) => entry.binding.domain);
+  return [...new Set(saved ? [saved, ...accepted] : accepted)];
 }
 
 function stillProcessing(site: DeployedSite, listed: DomainBinding[]) {
@@ -124,6 +126,13 @@ async function checked(site: DeployedSite, bindings: PlatformBinding[], signal: 
   if (active) setCustomDomain(site.id, active);
   else if (!settled.some((binding) => binding.domain === site.customDomain))
     setCustomDomain(site.id, null);
+  const waiting = settled
+    .filter((binding) => binding.state === 'pending' && binding.domain !== active)
+    .map(({ domain }) => domain);
+  setPendingDomain(
+    site.id,
+    waiting.find((domain) => domain === site.pendingDomain) ?? waiting[0] ?? null,
+  );
   return settled;
 }
 
@@ -202,7 +211,27 @@ async function listChoices(site: DeployedSite, signal: AbortSignal) {
     .filter(
       (item, index, list) => list.findIndex((other) => other.domain === item.domain) === index,
     );
+  if (!lookupErrors.length) listings.set(site.id, { at: Date.now(), choices: unique });
   return { choices: unique, lookupErrors };
+}
+
+const listings = new Map<string, { at: number; choices: DomainChoice[] }>();
+
+export function dnsPlan(site: DeployedSite, apex: string) {
+  const entry = listings.get(site.id);
+  if (!entry || Date.now() - entry.at > 30 * 60_000 || site.provider === 'cloudflare') return null;
+  const platform = providerNames[site.provider];
+  const picked = entry.choices.find((item) => item.domain === apex);
+  if (!picked)
+    return `${apex} 是手动填的主域名，没在你已配置的平台账号里查到：绑定后需要你到它的 DNS 服务商添加 ${platform} 给出的记录。`;
+  if (picked.binding === 'auto')
+    return `${apex} 的 DNS 在这个 ${platform} 账号里，${platform} 会自动添加解析记录。`;
+  const where = providerNames[picked.listedBy];
+  if (picked.listedBy === site.provider)
+    return `${apex} 在这个 ${platform} 账号里，但 DNS 不在 ${platform}：绑定后需要你到 DNS 服务商添加 ${platform} 给出的记录。`;
+  return picked.dnsHere
+    ? `${apex} 的 DNS 在 ${where}，不在 ${platform}：绑定后需要你到 ${where} 添加 ${platform} 给出的记录。`
+    : `${apex} 在 ${where} 账号里，但 DNS 不在那里：绑定后需要你到 DNS 服务商添加 ${platform} 给出的记录。`;
 }
 
 export async function domainOptions(siteId: string, signal: AbortSignal): Promise<DomainOptions> {
@@ -357,7 +386,11 @@ export async function bindDomain(siteId: string, target: DomainTarget, signal: A
     signal,
   );
   const settled = await settle(binding, signal);
-  if (settled.state === 'active') setCustomDomain(site.id, check.domain);
+  if (settled.state === 'active') {
+    setCustomDomain(site.id, check.domain);
+    if (findSite(site.id)?.pendingDomain === check.domain) setPendingDomain(site.id, null);
+  }
+  if (settled.state === 'pending') setPendingDomain(site.id, check.domain);
   if (settled.state === 'pending')
     accepted.set(site.id, [
       ...acceptedFor(site.id).filter((entry) => entry.binding.domain !== settled.domain),

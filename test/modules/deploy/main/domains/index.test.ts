@@ -14,6 +14,7 @@ import {
 import {
   bindDomain,
   checkDomain,
+  dnsPlan,
   domainOptions,
   domainStatus,
   pendingDomains,
@@ -398,6 +399,32 @@ describe('checkDomain', () => {
   });
 });
 
+describe('dnsPlan', () => {
+  it('says for the chosen main domain where its records go, once the main domains were looked up', async () => {
+    const netlifySite = site('netlify', 'site-1');
+    const vercelSite = site('vercel', 'prj_1');
+    expect(dnsPlan(netlifySite, 'example.test')).toBeNull();
+
+    listed(fakePlatform(), {
+      cloudflareZones: [exampleZone],
+      netlifyZones: [{ name: 'netlify.test' }],
+    })
+      .on('GET', `${netlify}/sites/site-1`, { name: 'my-site', custom_domain: null })
+      .on('GET', `${netlify}/dns_zones`, [{ name: 'netlify.test' }]);
+    await domainOptions(netlifySite.id, signal);
+
+    expect(dnsPlan(netlifySite, 'example.test')).toBe(
+      'example.test 的 DNS 在 Cloudflare，不在 Netlify：绑定后需要你到 Cloudflare 添加 Netlify 给出的记录。',
+    );
+    expect(dnsPlan(netlifySite, 'netlify.test')).toBe(
+      'netlify.test 的 DNS 在这个 Netlify 账号里，Netlify 会自动添加解析记录。',
+    );
+    expect(dnsPlan(netlifySite, 'typed.test')).toMatch(/^typed\.test 是手动填的主域名/);
+    expect(dnsPlan(vercelSite, 'example.test')).toBeNull();
+    expect(dnsPlan({ ...netlifySite, provider: 'cloudflare' }, 'example.test')).toBeNull();
+  });
+});
+
 describe('domainOptions', () => {
   it('lists domains from every configured platform with how each would bind, and why a lookup failed', async () => {
     const netlifySite = site('netlify', 'site-1');
@@ -500,6 +527,7 @@ describe('domainStatus', () => {
       checked: ['Delion Bot 里登记的网站', 'Cloudflare 上已绑定的域名', '公共 DNS 解析'],
     });
     expect(pendingDomains(worker.id)).toEqual(['test.example.test']);
+    expect(findSite(worker.id)?.pendingDomain).toBe('test.example.test');
 
     const waiting = await domainStatus(worker.id, signal);
     expect(waiting).toEqual([
@@ -510,6 +538,23 @@ describe('domainStatus', () => {
 
     expect((await domainStatus(worker.id, signal))[0]).toMatchObject({ state: 'active' });
     expect(findSite(worker.id)?.customDomain).toBe('test.example.test');
+    expect(findSite(worker.id)?.pendingDomain).toBeNull();
     expect(pendingDomains(worker.id)).toEqual([]);
+  });
+
+  it('remembers a domain the platform lists as pending, and forgets it once the platform drops it', async () => {
+    const netlifySite = site('netlify', 'site-1');
+    fakePlatform()
+      .on('GET', `${netlify}/sites/site-1`, { name: 'my-site', custom_domain: 'blog.example.test' })
+      .on('GET', `${netlify}/dns_zones`, [])
+      .on('GET', 'https://blog.example.test/', unreachable)
+      .on('GET', `${netlify}/sites/site-1`, { name: 'my-site', custom_domain: null })
+      .on('GET', `${netlify}/dns_zones`, []);
+
+    expect((await domainStatus(netlifySite.id, signal))[0]).toMatchObject({ state: 'pending' });
+    expect(findSite(netlifySite.id)?.pendingDomain).toBe('blog.example.test');
+
+    expect(await domainStatus(netlifySite.id, signal)).toEqual([]);
+    expect(findSite(netlifySite.id)?.pendingDomain).toBeNull();
   });
 });

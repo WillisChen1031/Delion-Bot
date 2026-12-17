@@ -60,6 +60,7 @@ export const siteSchema = z.object({
   projectRef: z.string(),
   url: z.string(),
   customDomain: z.string().nullable(),
+  pendingDomain: z.string().nullable(),
   workspaceDir: z.string(),
   projectId: z.string().nullable(),
   sessionId: z.string().nullable(),

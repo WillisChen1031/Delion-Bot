@@ -5,6 +5,7 @@ import { checkSummary, composeDomain, domainTarget, providerNames } from '../../
 import {
   bindDomain,
   checkDomain,
+  dnsPlan,
   domainOptions,
   domainStatus,
   pendingDomains,
@@ -73,7 +74,7 @@ export const deployDomain = {
     ),
     site_domain_options: tool(
       'read',
-      'Look up custom domains for a registered website: domains already bound and their state, the main domains (apex) found in the user’s configured platform accounts with how each would be bound, and the platform’s rules. Run this first, list the usable main domains, and ask the user which one and what subdomain to put in front of it (@ means the main domain itself). On Netlify, Vercel and EdgeOne, also say the user can name another main domain that is not listed; on Cloudflare only a listed one works. Never suggest or pick a full hostname yourself.',
+      'Look up custom domains for a registered website: domains already bound and their state, the main domains (apex) found in the user’s configured platform accounts with how each would be bound, and the platform’s rules. Run this first, then ask the user, in this order: which main domain (list the usable ones), then what subdomain to put in front of it (@ means the main domain itself). On Netlify, Vercel and EdgeOne, also say the user can name another main domain that is not listed; on Cloudflare only a listed one works. Never suggest or pick a full hostname yourself.',
       z.object({ siteId: z.uuid() }),
       ({ siteId }) => onPlatform(siteId, 'domains', (signal) => domainOptions(siteId, signal)),
     ),
@@ -105,7 +106,7 @@ export const deployDomain = {
               label: '冲突检查',
               value: check ? checkSummary(check) : '确认后先检查冲突，有冲突就不绑定。',
             },
-            { label: '解析', value: dnsField(site.provider) },
+            { label: '解析', value: dnsPlan(site, target.apex) ?? dnsField(site.provider) },
             ...(site.provider === 'edgeone' || site.provider === 'edgeone-china'
               ? [
                   {
