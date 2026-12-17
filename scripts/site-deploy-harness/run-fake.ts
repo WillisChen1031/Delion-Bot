@@ -19,6 +19,7 @@ interface Site {
   name: string;
   url: string;
   customDomain: string | null;
+  pendingDomain: string | null;
   workspaceDir: string;
   updatedAt: string;
   lastState: {
@@ -1493,14 +1494,16 @@ async function domainCases() {
       `N4-${provider}`,
       '域名',
       plan.pending.length
-        ? `${names[provider]} 绑定后给出要添加的解析记录，等待解析`
+        ? `${names[provider]} 绑定后给出要添加的解析记录，等待解析并记在网站上；卡片的「解析」写明这个主域名的记录加到哪里`
         : `${names[provider]} DNS 在平台上：绑定后自动生效`,
       Boolean(bound.card) &&
         first?.state === expected &&
         plan.pending.every((line) => lines.some((value) => value.startsWith(line))) &&
         (expected !== 'pending' ||
-          !(await sites()).find((item) => item.id === site.id)?.customDomain),
-      `状态 ${first?.state ?? '没有绑定'}; 记录 ${lines.join(' | ') || '无'}; ${brief(bound.reply, 200)}`,
+          (!(await sites()).find((item) => item.id === site.id)?.customDomain &&
+            (await sites()).find((item) => item.id === site.id)?.pendingDomain === plan.domain)) &&
+        (provider === 'cloudflare' || bound.card.includes(`${plan.domain.replace(/^www\./, '')} `)),
+      `状态 ${first?.state ?? '没有绑定'}; 记录 ${lines.join(' | ') || '无'}; 卡片 ${brief(bound.card.slice(bound.card.indexOf('解析')), 120)}; ${brief(bound.reply, 200)}`,
       [bound.shot],
     );
     if (!plan.pending.length) continue;
@@ -1645,6 +1648,43 @@ async function domainPageCases() {
       Boolean(row && /平台地址\s*\S+/.test(row) && !/未绑定/.test(row)),
     `登记域名 ${shown || '无'}; ${brief(row ?? (await rowText(target.name)), 240)}`,
     [await shot('domains-row-custom-address')],
+  );
+  await rowButton(target.name, '自定义域名');
+  await until(
+    async () => ((await pageText(6000)).includes('账号里查到的域名') ? true : null),
+    20_000,
+  );
+  await chooseApex('其他主域名');
+  await fill('其他主域名', 'mine.harness.test');
+  await fill('子域名', 'shop');
+  await clickButtonIn('[role=dialog]', '绑定');
+  const pendingConfirm = await until(
+    async () => ((await app.find('绑定自定义域名')).length ? true : null),
+    20_000,
+  );
+  if (pendingConfirm) await clickButtonIn('[role=alertdialog]', '绑定');
+  const waiting = await until(async () => {
+    const states = await domainState(target.id);
+    return states.find((binding) => binding.domain === 'shop.mine.harness.test') ?? null;
+  }, 20_000);
+  await clickButtonIn('[role=dialog]', '关闭');
+  await sleep(600);
+  const pendingRow = await until(async () => {
+    const value = await rowText(target.name);
+    return value.includes('shop.mine.harness.test') ? value : null;
+  }, 10_000);
+  const registered = (await sites()).find((site) => site.id === target.id);
+  check(
+    'N13',
+    '域名',
+    '绑定后还在等待解析的域名：「网站」页这一行显示它和「等待解析」，网址仍是已生效的域名',
+    waiting?.state === 'pending' &&
+      registered?.pendingDomain === 'shop.mine.harness.test' &&
+      registered.customDomain === 'www.vc.harness.test' &&
+      Boolean(pendingRow?.includes('等待解析')) &&
+      Boolean(pendingRow && /网址\nwww\.vc\.harness\.test/.test(pendingRow)),
+    `状态 ${waiting?.state ?? '没有绑定'}; 登记 ${registered?.customDomain ?? '无'} / ${registered?.pendingDomain ?? '无'}; ${brief(pendingRow ?? (await rowText(target.name)), 240)}`,
+    [await shot('domains-row-pending')],
   );
   const removable = (await sites()).find((site) => site.name === 'harness-dom-netlify');
   if (removable) {
