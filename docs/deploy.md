@@ -200,7 +200,7 @@ EdgeOne 项目的加速区域含中国大陆（`global` 或 `mainland`，按 `De
 可选。在 设置 › 网站发布 › EdgeOne（国际站、中国站各自一份）点「自动申请证书」，填腾讯云 API 密钥（SecretId、SecretKey）。密钥和 Token 存在一起，不回显、不进日志、不给模型；移除 EdgeOne 凭据时一起删掉，替换 Token 时保留。不填时一切照旧：到「只差 HTTPS 证书」时提示去控制台「域名管理」申请。
 
 - 保存（`saveCertificateKey`）：先只读校验密钥和权限，通过后写进凭据存储，再读回来核对；读回的不是刚填的密钥就报「没能把腾讯云 API 密钥写进这台电脑的凭据存储」，界面显示「没有保存：」加原因。保存成功弹出提示「已保存腾讯云 API 密钥」。已填了内容或正在保存时，点弹窗外面或按 Esc 不会关掉弹窗，免得白填。
-- 已保存时：这一行显示「证书密钥已保存」，按钮叫「证书密钥」；打开弹窗显示已保存（不显示内容），可以「更换密钥」（填新的，验证通过后替换）或「移除密钥」。
+- 已保存时：这一行显示「证书密钥已保存」，按钮叫「证书密钥」；打开弹窗显示已保存（不显示内容）和「更换密钥」「移除密钥」两个按钮，不再列配置步骤；点「更换密钥」才显示配置步骤和输入框，验证通过后替换。
 
 - 接口：腾讯云 API 3.0 的 `teo`（版本 `2022-09-01`，TC3-HMAC-SHA256 签名，代码在 `src/modules/deploy/main/adapters/tc3-sign.ts` 和 `teo.ts`）。中国站用 `teo.tencentcloudapi.com`，国际站用 `teo.intl.tencentcloudapi.com`。错误在 HTTP 200 的 `Response.Error` 里。
 - 站点 ID（ZoneId）：不用密钥列站点，直接取 Pages 接口 `DescribePagesZoneCustomDomains` 返回的这个域名的 `ZoneId`。

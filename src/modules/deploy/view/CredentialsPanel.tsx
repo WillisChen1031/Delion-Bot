@@ -465,20 +465,24 @@ function CertificateKeyDialog({
             {replacing && ' 在下面填新的密钥，验证通过后替换它。'}
           </p>
         )}
-        <div className="mt-2 flex flex-wrap gap-2">
-          <Button onClick={() => open.mutate()} size="sm" type="button" variant="secondary">
-            打开腾讯云访问管理
-            <ArrowUpRightIcon />
-          </Button>
-          <Button onClick={() => void copy()} size="sm" type="button" variant="secondary">
-            {copied === 'done' ? '已复制权限策略' : '复制权限策略'}
-          </Button>
-        </div>
-        {open.error && <ErrorText>{errorMessage(open.error)}</ErrorText>}
-        {copied === 'failed' && (
-          <ErrorText>没能复制。策略内容是：{certificatePolicy.replace(/\s+/g, ' ')}</ErrorText>
+        {editing && (
+          <>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Button onClick={() => open.mutate()} size="sm" type="button" variant="secondary">
+                打开腾讯云访问管理
+                <ArrowUpRightIcon />
+              </Button>
+              <Button onClick={() => void copy()} size="sm" type="button" variant="secondary">
+                {copied === 'done' ? '已复制权限策略' : '复制权限策略'}
+              </Button>
+            </div>
+            {open.error && <ErrorText>{errorMessage(open.error)}</ErrorText>}
+            {copied === 'failed' && (
+              <ErrorText>没能复制。策略内容是：{certificatePolicy.replace(/\s+/g, ' ')}</ErrorText>
+            )}
+            <GuideDetails guide={guide} />
+          </>
         )}
-        <GuideDetails guide={guide} />
         {!editing && remove.error && <ErrorText>{errorMessage(remove.error)}</ErrorText>}
         {!editing && (
           <DialogFooter>
