@@ -20,14 +20,21 @@ import {
   domainStatus,
   pendingDomains,
 } from '../../../../../src/modules/deploy/main/domains';
-import { lookupName, type Answer } from '../../../../../src/modules/deploy/main/domains/dns';
+import {
+  lookupAddresses,
+  lookupName,
+  type Answer,
+} from '../../../../../src/modules/deploy/main/domains/dns';
 import { DeployError } from '../../../../../src/modules/deploy/main/errors';
 import { visitorLink } from '../../../../../src/modules/deploy/main/links';
 import { findSite, recordDeployment } from '../../../../../src/modules/deploy/main/registry';
 import { provideTestHostPorts } from '../../../../core/host-mock';
 import { fakePlatform, jsonBody, memoryDatabase, type Call } from '../fake-platform';
 
-vi.mock('../../../../../src/modules/deploy/main/domains/dns', () => ({ lookupName: vi.fn() }));
+vi.mock('../../../../../src/modules/deploy/main/domains/dns', () => ({
+  lookupName: vi.fn(),
+  lookupAddresses: vi.fn(),
+}));
 
 const cloudflare = 'https://api.cloudflare.com/client/v4';
 const netlify = 'https://api.netlify.com/api/v1';
@@ -62,8 +69,9 @@ function site(provider: SiteProvider, projectRef: string, customDomain: string |
   });
 }
 
-function answers(byName: Record<string, Answer[]> = {}) {
+function answers(byName: Record<string, Answer[]> = {}, addresses: Record<string, Answer[]> = {}) {
   vi.mocked(lookupName).mockImplementation(async (name) => byName[name] ?? []);
+  vi.mocked(lookupAddresses).mockImplementation(async (name) => addresses[name] ?? []);
 }
 
 function listed(
@@ -410,6 +418,85 @@ describe('bindDomain', () => {
       .on('GET', 'https://test1.mine.test/', '<html>ok</html>');
     expect((await domainStatus(pages.id, signal))[0]).toMatchObject({ state: 'active' });
     expect(findSite(pages.id)?.customDomain).toBe('test1.mine.test');
+  });
+});
+
+describe('public DNS on a pending binding', () => {
+  const target = 'test1.mine.test.pages.dnsoe5.com';
+  const pending = (Status = 'pending', Cname = target) => ({
+    Code: 0,
+    Data: {
+      Response: {
+        PagesDomains: [
+          {
+            Type: 'Custom',
+            Domain: 'test1.mine.test',
+            Status,
+            Cname,
+            OwnershipVerification: { DnsVerification: null },
+          },
+        ],
+      },
+    },
+  });
+
+  it('counts A records that match the CNAME target as pointing right, and asks for the certificate', async () => {
+    const pages = site('edgeone', 'pages-1');
+    answers(
+      { 'test1.mine.test': [{ type: 'A', value: '203.0.113.25' }] },
+      {
+        [target]: [
+          { type: 'A', value: '203.0.113.25' },
+          { type: 'A', value: '203.0.113.26' },
+        ],
+      },
+    );
+    fakePlatform().on('POST', edgeone, pending());
+
+    const [flattened] = await domainStatus(pages.id, signal);
+
+    expect(flattened).toMatchObject({
+      state: 'pending',
+      records: [{ type: 'CNAME', name: 'test1.mine.test', value: target }],
+    });
+    expect(flattened!.note).toContain('这样也算指对了');
+    expect(flattened!.note).toContain('申请免费证书');
+
+    answers();
+    fakePlatform().on('POST', edgeone, pending());
+    expect((await domainStatus(pages.id, signal))[0]!.note).toContain(
+      '公共 DNS 里还查不到 test1.mine.test 的解析',
+    );
+
+    answers({ 'test1.mine.test': [{ type: 'CNAME', value: 'old.example.net' }] });
+    fakePlatform().on('POST', edgeone, pending());
+    expect((await domainStatus(pages.id, signal))[0]!.note).toContain(
+      '现在指向 CNAME old.example.net，还不是',
+    );
+
+    fakePlatform()
+      .on('POST', edgeone, pending('online', ''))
+      .on('GET', 'https://test1.mine.test/', unreachable);
+    const online = (await domainStatus(pages.id, signal))[0]!;
+    expect(online.state).toBe('pending');
+    expect(online.note).toMatch(/已生效。.+申请免费证书.+现在还打不开/);
+  });
+
+  it('treats a name that already points at an EdgeOne Pages CNAME as EdgeOne', async () => {
+    const pages = site('edgeone', 'pages-1');
+    answers({ 'test1.mine.test': [{ type: 'CNAME', value: target }] });
+    listed(fakePlatform(), {}).on('POST', edgeone, {
+      Code: 0,
+      Data: { Response: { Projects: [], TotalCount: 0 } },
+    });
+
+    const check = await checkDomain(pages.id, { apex: 'mine.test', subdomain: 'test1' }, signal);
+
+    expect(check.conflicts).toContainEqual({
+      blocking: false,
+      message: expect.stringContaining('已经解析到 EdgeOne'),
+    });
+    expect(check.conflicts.some((conflict) => conflict.blocking)).toBe(false);
   });
 });
 

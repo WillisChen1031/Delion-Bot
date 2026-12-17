@@ -17,7 +17,7 @@ import { credentialFor, credentialStatus, type Credential } from '../credentials
 import { DeployError, localFailure } from '../errors';
 import { findSite, getSite, listSites, setCustomDomain, setPendingDomain } from '../registry';
 import { cloudflareDomains } from './cloudflare';
-import { lookupName, type Answer } from './dns';
+import { lookupAddresses, lookupName, type Answer } from './dns';
 import { edgeoneChinaDomains, edgeoneDomains } from './edgeone';
 import { netlifyDomains } from './netlify';
 import type { DomainAdapter, PlatformBinding, Zone } from './types';
@@ -63,9 +63,40 @@ const rules: Record<SiteProvider, string[]> = {
   ],
 };
 
+const same = (a: Answer[], b: Answer[]) =>
+  a.length === b.length && a.every((answer) => b.some((other) => other.value === answer.value));
+
+const shown = (answers: Answer[]) =>
+  answers.map((answer) => `${answer.type} ${answer.value}`).join('、');
+
+async function publicDns(binding: PlatformBinding, signal: AbortSignal) {
+  const { domain } = binding;
+  const wanted = binding.records.find(
+    (record) =>
+      record.type.toUpperCase() === 'CNAME' &&
+      (record.name === domain || domain.startsWith(`${record.name}.`)),
+  );
+  if (!wanted) return '';
+  const target = wanted.value.replace(/\.$/, '').toLowerCase();
+  const [answers, expected] = await Promise.all([
+    lookupName(domain, signal).catch(() => null),
+    lookupAddresses(target, signal).catch(() => []),
+  ]);
+  if (!answers) return '';
+  if (!answers.length) return ` 公共 DNS 里还查不到 ${domain} 的解析。`;
+  if (answers.some((answer) => answer.type === 'CNAME' && answer.value === target))
+    return ` 公共 DNS 里 ${domain} 已经指向 ${target}。`;
+  if (answers.some((answer) => answer.type === 'CNAME'))
+    return ` 公共 DNS 里 ${domain} 现在指向 ${shown(answers)}，还不是 ${target}。`;
+  if (answers.some((answer) => expected.some((address) => address.value === answer.value)))
+    return ` 公共 DNS 里 ${domain} 已经解析到 ${target} 的地址（${shown(answers)}）：DNS 服务商把 CNAME 展开成了 A 记录，这样也算指对了。`;
+  return ` 公共 DNS 里 ${domain} 现在解析到 ${shown(answers)}，跟 ${target} 现在的地址对不上。`;
+}
+
 async function settle(binding: PlatformBinding, signal: AbortSignal): Promise<DomainBinding> {
-  const { domain, records, note } = binding;
-  if (binding.failed) return { domain, state: 'failed', records, note };
+  const { domain, records } = binding;
+  if (binding.failed) return { domain, state: 'failed', records, note: binding.note };
+  const note = `${binding.note}${await publicDns(binding, signal)}`;
   if (!binding.ready) return { domain, state: 'pending', records, note };
   const seen = await probe(`https://${domain}/`, signal, { attempts: 1 });
   if (seen.kind === 'public')
@@ -272,12 +303,6 @@ export function recentCheck(siteId: string, domain: string) {
   const entry = checks.get(`${siteId}:${domain}`);
   return entry && Date.now() - entry.at < 10 * 60_000 ? entry.check : null;
 }
-
-const same = (a: Answer[], b: Answer[]) =>
-  a.length === b.length && a.every((answer) => b.some((other) => other.value === answer.value));
-
-const shown = (answers: Answer[]) =>
-  answers.map((answer) => `${answer.type} ${answer.value}`).join('、');
 
 function dnsConflict(
   site: DeployedSite,

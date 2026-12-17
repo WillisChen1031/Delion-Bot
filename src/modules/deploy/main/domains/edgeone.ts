@@ -14,6 +14,12 @@ interface PagesDomain {
   } | null;
 }
 
+const certificate =
+  'EdgeOne 不会自动给自定义域名配 HTTPS 证书：解析生效后，到控制台这个 Pages 项目的「域名管理」里给它申请免费证书，不然 https 打不开。';
+
+const recordsLater =
+  'EdgeOne 要你添加的 CNAME 一般过一两分钟才出现：稍后再查一次状态，或者到控制台这个 Pages 项目的「域名管理」里看（域名的 DNS 也在 EdgeOne 时，可能已经自动添加）。';
+
 function binding(row: PagesDomain & { Domain: string }): PlatformBinding {
   const proof = row.OwnershipVerification?.DnsVerification;
   const ready = row.Status?.toLowerCase() === 'online';
@@ -36,10 +42,10 @@ function binding(row: PagesDomain & { Domain: string }): PlatformBinding {
     ready,
     records,
     note: ready
-      ? 'EdgeOne 显示这个域名已生效。'
+      ? `EdgeOne 显示这个域名已生效。${certificate}`
       : records.length
-        ? '请在域名的 DNS 服务商添加下面的记录，主机记录按平台给出的填写。生效后 EdgeOne 会自动验证；长时间没有通过时，到控制台项目的「域名管理」里点验证。'
-        : 'EdgeOne 还没返回要添加的记录。到 EdgeOne 控制台这个 Pages 项目的「域名管理」里看它要的 CNAME（域名的 DNS 也在 EdgeOne 时，可能已经自动添加），或者过一两分钟再查一次状态。',
+        ? `请在域名的 DNS 服务商添加下面的记录，主机记录按平台给出的填写。生效后 EdgeOne 会自动验证；长时间没有通过时，到控制台项目的「域名管理」里点验证。${certificate}`
+        : `EdgeOne 已接受绑定，还没给出要添加的记录。${recordsLater}${certificate}`,
   };
 }
 
@@ -105,7 +111,7 @@ const edgeoneDomainAdapter = (site: EdgeOneSite): DomainAdapter<EdgeOne> => ({
           domain,
           ready: false,
           records: [],
-          note: 'EdgeOne 已接受绑定，但还没返回要添加的记录。稍后再检查一次。',
+          note: `EdgeOne 已接受绑定，还没给出要添加的记录。${recordsLater}${certificate}`,
         };
   },
 
@@ -125,7 +131,7 @@ const edgeoneDomainAdapter = (site: EdgeOneSite): DomainAdapter<EdgeOne> => ({
   },
 
   pointsHere: (answer) =>
-    answer.type === 'CNAME' && /edgeone|(^|\.)dnse\d*\.com$/.test(answer.value),
+    answer.type === 'CNAME' && /edgeone|(^|\.)dnso?e\d*\.com$/.test(answer.value),
 });
 
 export const edgeoneDomains = edgeoneDomainAdapter('global');

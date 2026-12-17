@@ -192,6 +192,14 @@ export function DomainDialog({ site, onClose }: { site: DeployedSite; onClose: (
                 {!data.choices.length && !data.lookupErrors.length && (
                   <p className="text-ui-callout text-ink-2">没在已配置的平台账号里查到域名。</p>
                 )}
+                {edgeone && (
+                  <p className="text-ui-subhead text-ink-2">
+                    EdgeOne 的令牌列不出 EdgeOne
+                    账号里的域名，这里只有其他平台查到的。要用的主域名不在这里，就
+                    {usable.length ? '在「主域名」里选「其他主域名」' : '在下面的「主域名」里'}
+                    填写。
+                  </p>
+                )}
                 {data.lookupErrors.map((error) => (
                   <p className="text-ui-subhead text-warning" key={error.provider}>
                     {providerNames[error.provider]}：{error.message}
