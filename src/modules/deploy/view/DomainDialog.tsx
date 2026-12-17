@@ -15,9 +15,19 @@ import {
 } from '../../../ui/Dialog';
 import { Field } from '../../../ui/Field';
 import { Input } from '../../../ui/Input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../../ui/Select';
 import { StatusPill } from '../../../ui/StatusPill';
 import { showToast } from '../../../ui/Toast';
-import { domainName, providerNames, type DeployedSite, type DomainBinding } from '../contract';
+import {
+  composeDomain,
+  domainName,
+  providerNames,
+  subdomainName,
+  type DeployedSite,
+  type DomainBinding,
+  type DomainCheck,
+  type DomainTarget,
+} from '../contract';
 import { deployClient } from './client';
 
 const statePill: Record<
@@ -56,9 +66,32 @@ function Bound({ binding }: { binding: DomainBinding }) {
   );
 }
 
+function Conflicts({ check }: { check: DomainCheck }) {
+  if (!check.conflicts.length)
+    return (
+      <p className="text-ui-subhead text-ink-2">没发现冲突（查了{check.checked.join('、')}）。</p>
+    );
+  return (
+    <ul className="grid gap-1">
+      {check.conflicts.map((conflict) => (
+        <li
+          className={
+            conflict.blocking ? 'text-ui-subhead text-danger' : 'text-ui-subhead text-warning'
+          }
+          key={conflict.message}
+        >
+          {conflict.message}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function DomainDialog({ site, onClose }: { site: DeployedSite; onClose: () => void }) {
   const platform = providerNames[site.provider];
-  const [domain, setDomain] = useState('');
+  const [picked, setPicked] = useState('');
+  const [typedApex, setTypedApex] = useState('');
+  const [subdomain, setSubdomain] = useState('');
   const [confirming, setConfirming] = useState(false);
   const options = useQuery({
     queryKey: ['deploy', 'domains', site.id],
@@ -66,11 +99,18 @@ export function DomainDialog({ site, onClose }: { site: DeployedSite; onClose: (
     gcTime: 0,
     retry: false,
   });
+  const inspect = useMutation({
+    mutationFn: (target: DomainTarget) => deployClient.checkDomain({ id: site.id, ...target }),
+    onSuccess: (check) => {
+      if (!check.conflicts.some((conflict) => conflict.blocking)) setConfirming(true);
+    },
+  });
   const bind = useMutation({
-    mutationFn: (name: string) => deployClient.bindDomain({ id: site.id, domain: name }),
+    mutationFn: (target: DomainTarget) => deployClient.bindDomain({ id: site.id, ...target }),
     onSuccess: async (binding) => {
       setConfirming(false);
-      setDomain('');
+      setSubdomain('');
+      inspect.reset();
       showToast({
         variant: binding.state === 'failed' ? 'error' : 'success',
         title: `${binding.domain}：${statePill[binding.state].label}`,
@@ -79,16 +119,27 @@ export function DomainDialog({ site, onClose }: { site: DeployedSite; onClose: (
       await options.refetch();
     },
   });
-  const parsed = domainName.safeParse(domain);
   const data = options.data;
+  const usable = data?.choices.filter((choice) => choice.binding !== 'unsupported') ?? [];
+  const apex = usable.some((choice) => choice.domain === picked)
+    ? picked
+    : (usable[0]?.domain ?? typedApex.trim().toLowerCase());
+  const apexValid = domainName.safeParse(apex).success;
+  const sub = subdomainName.safeParse(subdomain);
+  const target = apexValid && sub.success ? { apex, subdomain: sub.data } : null;
+  const busy = inspect.isPending || bind.isPending;
   const edgeone = site.provider === 'edgeone' || site.provider === 'edgeone-china';
+  const reset = () => {
+    inspect.reset();
+    bind.reset();
+  };
   return (
     <>
-      <Dialog onOpenChange={(open) => !open && !bind.isPending && onClose()} open>
+      <Dialog onOpenChange={(open) => !open && !busy && onClose()} open>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>{site.name} 的自定义域名</DialogTitle>
-            <DialogClose aria-label="关闭" disabled={bind.isPending} />
+            <DialogClose aria-label="关闭" disabled={busy} />
           </DialogHeader>
           <DialogDescription>
             在 {platform} 上把你自己的域名指向这个网站，原来的网址继续可用。
@@ -117,16 +168,11 @@ export function DomainDialog({ site, onClose }: { site: DeployedSite; onClose: (
                   <ul className="grid gap-1">
                     {data.choices.map((choice) => (
                       <li className="flex min-w-0 items-center gap-2" key={choice.domain}>
-                        <Button
-                          disabled={choice.binding === 'unsupported' || bind.isPending}
-                          onClick={() => setDomain(`www.${choice.domain}`)}
-                          size="sm"
+                        <span className="shrink-0 text-ui-body text-ink">{choice.domain}</span>
+                        <span
+                          className="min-w-0 truncate text-ui-subhead text-ink-2"
                           title={choice.note}
-                          variant="secondary"
                         >
-                          {choice.domain}
-                        </Button>
-                        <span className="min-w-0 truncate text-ui-subhead text-ink-2">
                           {bindingLabel[choice.binding]} · {choice.note}
                         </span>
                       </li>
@@ -134,9 +180,7 @@ export function DomainDialog({ site, onClose }: { site: DeployedSite; onClose: (
                   </ul>
                 )}
                 {!data.choices.length && !data.lookupErrors.length && (
-                  <p className="text-ui-callout text-ink-2">
-                    没在已配置的平台账号里查到域名，可以直接输入要用的域名。
-                  </p>
+                  <p className="text-ui-callout text-ink-2">没在已配置的平台账号里查到域名。</p>
                 )}
                 {data.lookupErrors.map((error) => (
                   <p className="text-ui-subhead text-warning" key={error.provider}>
@@ -144,52 +188,105 @@ export function DomainDialog({ site, onClose }: { site: DeployedSite; onClose: (
                   </p>
                 ))}
               </section>
+              {usable.length > 1 && (
+                <Field label="主域名">
+                  <Select
+                    disabled={busy}
+                    onValueChange={(next) => {
+                      setPicked(next);
+                      reset();
+                    }}
+                    value={apex}
+                  >
+                    <SelectTrigger aria-label="主域名" className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {usable.map((choice) => (
+                        <SelectItem key={choice.domain} value={choice.domain}>
+                          {choice.domain}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </Field>
+              )}
+              {!usable.length && (
+                <Field
+                  error={typedApex && !apexValid ? '主域名格式不对，例如 example.com。' : undefined}
+                  hint="没在平台账号里查到能用的域名，填你自己的主域名。"
+                  label="主域名"
+                >
+                  <Input
+                    autoComplete="off"
+                    disabled={busy}
+                    placeholder="example.com"
+                    value={typedApex}
+                    onChange={(event) => {
+                      setTypedApex(event.target.value);
+                      reset();
+                    }}
+                  />
+                </Field>
+              )}
               <Field
-                error={domain && !parsed.success ? parsed.error.issues[0]?.message : undefined}
-                hint={data.rules.join(' ')}
-                label="要绑定的域名"
+                error={subdomain && !sub.success ? sub.error.issues[0]?.message : undefined}
+                hint={`填子域名，例如 www 或 blog；要绑定主域名本身就填 @。${data.rules.join(' ')}`}
+                label="子域名"
               >
-                <Input
-                  autoComplete="off"
-                  disabled={bind.isPending}
-                  placeholder="blog.example.com"
-                  value={domain}
-                  onChange={(event) => {
-                    setDomain(event.target.value);
-                    bind.reset();
-                  }}
-                />
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <Input
+                    aria-label="子域名"
+                    autoComplete="off"
+                    className="min-w-0 flex-1"
+                    disabled={busy || !apexValid}
+                    placeholder="www"
+                    value={subdomain}
+                    onChange={(event) => {
+                      setSubdomain(event.target.value);
+                      reset();
+                    }}
+                  />
+                  <span className="shrink-0 text-ui-body text-ink-2">
+                    {apexValid ? `.${apex}` : ''}
+                  </span>
+                </div>
               </Field>
+              {target && (
+                <p className="text-ui-subhead text-ink-2">要绑定的域名：{composeDomain(target)}</p>
+              )}
+              {inspect.data && !confirming && <Conflicts check={inspect.data} />}
             </div>
           )}
+          {inspect.error && <ErrorText className="mt-3">{errorMessage(inspect.error)}</ErrorText>}
           {bind.error && !confirming && (
             <ErrorText className="mt-3">{errorMessage(bind.error)}</ErrorText>
           )}
           <DialogFooter>
             <Button
-              disabled={!data || options.isFetching || bind.isPending}
+              disabled={!data || options.isFetching || busy}
               onClick={() => void options.refetch()}
               variant="secondary"
             >
               {options.isFetching && data ? '正在检查…' : '重新检查'}
             </Button>
             <Button
-              disabled={!data || !parsed.success || bind.isPending}
-              onClick={() => setConfirming(true)}
+              disabled={!data || !target || busy}
+              onClick={() => target && inspect.mutate(target)}
               variant="accent"
             >
-              绑定
+              {inspect.isPending ? '正在查冲突…' : '绑定'}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      {confirming && parsed.success && (
+      {confirming && target && inspect.data && (
         <ConfirmDialog
           busy={bind.isPending}
           confirmLabel="绑定"
-          description={`会在 ${platform} 上把 ${parsed.data} 指向 ${site.name}，生效后任何人都能通过它打开网站。${edgeone ? '加速区域含中国大陆时，这个域名必须已完成工信部备案，否则平台会拒绝。' : ''}${site.provider === 'cloudflare' ? '域名要在这个 Cloudflare 账号里且已生效。' : '域名的 DNS 不在这个平台时，绑定后要到 DNS 服务商添加给出的记录。'}`}
+          description={`会在 ${platform} 上把 ${inspect.data.domain} 指向 ${site.name}，生效后任何人都能通过它打开网站。${edgeone ? '加速区域含中国大陆时，这个域名必须已完成工信部备案，否则平台会拒绝。' : ''}${site.provider === 'cloudflare' ? '域名要在这个 Cloudflare 账号里且已生效。' : '域名的 DNS 不在这个平台时，绑定后要到 DNS 服务商添加给出的记录。'}${inspect.data.conflicts.length ? inspect.data.conflicts.map((conflict) => conflict.message).join(' ') : `没发现冲突（查了${inspect.data.checked.join('、')}）。`}`}
           error={bind.error ? errorMessage(bind.error) : null}
-          onConfirm={() => bind.mutate(parsed.data)}
+          onConfirm={() => bind.mutate(target)}
           onOpenChange={(open) => !open && !bind.isPending && setConfirming(false)}
           open
           title="绑定自定义域名"

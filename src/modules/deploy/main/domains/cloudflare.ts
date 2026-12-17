@@ -20,6 +20,7 @@ interface CloudflareZone {
 
 interface WorkerDomain {
   hostname: string;
+  service?: string;
   enabled?: boolean;
 }
 
@@ -99,6 +100,24 @@ export const cloudflareDomains: DomainAdapter<Cloudflare> = {
       note: `Cloudflare 已在 ${zone.name} 里自动添加解析记录并开始签发证书，通常几分钟内生效。`,
     };
   },
+
+  async owner(credential, site, domain, signal) {
+    const domains = await cloudflareApi<WorkerDomain[]>(
+      credential,
+      'check',
+      `/workers/domains?hostname=${encodeURIComponent(domain)}`,
+      {},
+      signal,
+    );
+    const matching = domains.filter((entry) => entry.hostname === domain);
+    const other = matching.find((entry) => entry.service !== site.projectRef);
+    return {
+      here: matching.some((entry) => entry.service === site.projectRef),
+      elsewhere: other ? `Cloudflare Worker「${other.service ?? '未知'}」` : null,
+    };
+  },
+
+  pointsHere: () => false,
 
   async bindings(credential, site, signal) {
     const domains = await cloudflareApi<WorkerDomain[]>(

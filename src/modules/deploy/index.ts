@@ -25,7 +25,7 @@ import {
   runDeploy,
   siteDeployer,
 } from './main/deploy';
-import { bindDomain, domainOptions, domainStatus } from './main/domains';
+import { bindDomain, checkDomain, domainOptions, domainStatus } from './main/domains';
 import { DeployError, plainCredentialRefusal } from './main/errors';
 import { visitorLink } from './main/links';
 import { permissionGaps } from './main/permissions';
@@ -149,9 +149,16 @@ export const deployModule = defineModule({
         throw described(error, getSite(id).provider);
       }
     },
-    async bindDomain({ id, domain }) {
+    async checkDomain({ id, ...target }) {
       try {
-        return await bindDomain(id, domain, AbortSignal.timeout(60_000));
+        return await checkDomain(id, target, AbortSignal.timeout(60_000));
+      } catch (error) {
+        throw described(error, getSite(id).provider);
+      }
+    },
+    async bindDomain({ id, ...target }) {
+      try {
+        return await bindDomain(id, target, AbortSignal.timeout(90_000));
       } catch (error) {
         throw described(error, getSite(id).provider);
       }

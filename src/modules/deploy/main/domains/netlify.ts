@@ -11,6 +11,7 @@ import { apexOf, coveredBy, type DomainAdapter, type PlatformBinding } from './t
 type Netlify = Credential<'netlify'>;
 
 interface NetlifySite {
+  id?: string;
   name: string;
   custom_domain?: string | null;
   domain_aliases?: string[] | null;
@@ -57,6 +58,21 @@ function binding(domain: string, name: string, zones: DnsZone[]): PlatformBindin
   };
 }
 
+async function allSites(credential: Netlify, signal: AbortSignal) {
+  const found: NetlifySite[] = [];
+  for (let page = 1; page <= 10; page++) {
+    const batch = await json<NetlifySite[]>(
+      netlifyEndpoint('check', signal),
+      `${netlifyBase}/sites?filter=all&per_page=100&page=${page}`,
+      { headers: netlifyHeaders(credential) },
+      readNetlifyError,
+    );
+    found.push(...(batch ?? []));
+    if ((batch?.length ?? 0) < 100) break;
+  }
+  return found;
+}
+
 export const netlifyDomains: DomainAdapter<Netlify> = {
   async zones(credential, signal) {
     return (await dnsZones(credential, signal)).map((zone) => ({
@@ -94,6 +110,23 @@ export const netlifyDomains: DomainAdapter<Netlify> = {
       );
     return binding(domain, current.name, zones);
   },
+
+  async owner(credential, deployed, domain, signal) {
+    const matching = (await allSites(credential, signal)).filter(
+      (candidate) =>
+        candidate.custom_domain === domain || (candidate.domain_aliases ?? []).includes(domain),
+    );
+    const other = matching.find((candidate) => candidate.id !== deployed.projectRef);
+    return {
+      here: matching.some((candidate) => candidate.id === deployed.projectRef),
+      elsewhere: other ? `Netlify 网站「${other.name}」` : null,
+    };
+  },
+
+  pointsHere: (answer) =>
+    answer.type === 'CNAME'
+      ? /\.netlify\.(app|com)$/.test(answer.value)
+      : answer.value === '75.2.60.5',
 
   async bindings(credential, deployed, signal) {
     const [current, zones] = await Promise.all([

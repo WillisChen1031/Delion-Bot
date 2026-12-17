@@ -1,4 +1,5 @@
 import type { DeployedSite, DnsRecord } from '../../contract';
+import type { Answer } from './dns';
 
 export interface PlatformBinding {
   domain: string;
@@ -6,6 +7,11 @@ export interface PlatformBinding {
   failed?: boolean;
   records: DnsRecord[];
   note: string;
+}
+
+export interface Owner {
+  here: boolean;
+  elsewhere: string | null;
 }
 
 export interface Zone {
@@ -27,6 +33,13 @@ export interface DomainAdapter<Credential> {
     site: DeployedSite,
     signal: AbortSignal,
   ): Promise<PlatformBinding[]>;
+  owner(
+    credential: Credential,
+    site: DeployedSite,
+    domain: string,
+    signal: AbortSignal,
+  ): Promise<Owner>;
+  pointsHere(answer: Answer, site: DeployedSite): boolean;
 }
 
 const secondLevel = new Set([

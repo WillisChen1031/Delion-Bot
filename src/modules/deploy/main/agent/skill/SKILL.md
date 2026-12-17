@@ -55,13 +55,13 @@ On failure, pass the platform's `message` to the user as returned. Retry only wh
 Use this when the user wants the site on their own domain. Default platform addresses are often slow or blocked, so offer it when access is `restricted`, `preview` or `regional`.
 
 1. Find the site with `site_list` and run `site_domain_options` with its `siteId`. Do this whenever the user has not named the exact domain, even if they mention one loosely ("my domain").
-2. Show the user what came back and let them choose; never pick a domain for them:
+2. Show the user what came back and let them choose; never pick a domain or invent a full hostname for them:
    - `bound`: domains already on this site and their `state`.
-   - `choices`: domains found in their platform accounts. `auto` means the platform adds the DNS records itself, `manual` means they will add records at their DNS provider, `unsupported` cannot be used on this platform (say why from `note`).
+   - `choices`: main domains found in their platform accounts. `auto` means the platform adds the DNS records itself, `manual` means they will add records at their DNS provider, `unsupported` cannot be used on this platform (say why from `note`).
    - `lookupErrors`: platforms that could not be searched and why, such as a missing token permission. Pass the message on as returned.
-   - `rules`: the platform's limits. For EdgeOne, the token cannot list domains, so ask which domain to use, and say that a domain used with mainland China regions needs ICP filing (备案).
-     Suggest a subdomain such as `www` or `blog` under the chosen domain, but use exactly the hostname the user confirms.
-3. Call `site_domain_bind` with `siteId` and the domain. The app shows the user a confirmation first.
+   - `rules`: the platform's limits. For EdgeOne, the token cannot list domains, so ask which main domain to use, and say that a domain used with mainland China regions needs ICP filing (备案).
+     List the usable main domains, ask which one, then ask what subdomain to put in front of it, such as `www` or `blog`, and say that `@` means the main domain itself. Only a main domain from `choices` can be used; when `choices` has none, use the main domain the user names.
+3. Run `site_domain_check` with `siteId`, `apex` (the main domain) and `subdomain`. Tell the user every conflict as returned. When one is `blocking`, do not bind: say what to do from the message (unbind it elsewhere, delete the old record, or pick another subdomain) and ask for another subdomain. Otherwise call `site_domain_bind` with the same `siteId`, `apex` and `subdomain`. The app shows the user a confirmation with the check result first, and checks again before binding.
 4. Report `state` and `note`. When `records` is not empty, list every record exactly as returned (type, name, value) and say where to add it. Records under a domain on Cloudflare must have the proxy (orange cloud) off. Never invent or change a record, and never offer to change DNS on another platform for them.
 5. When the user says they added the records, run `site_domain_status` and report again. `pending` can take minutes and sometimes up to 48 hours.
 

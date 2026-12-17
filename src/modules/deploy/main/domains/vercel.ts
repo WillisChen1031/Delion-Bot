@@ -16,6 +16,11 @@ interface ProjectDomain {
   gitBranch?: string | null;
 }
 
+interface ProjectDomainOwner {
+  name: string;
+  projectId: string;
+}
+
 interface DomainConfig {
   misconfigured?: boolean;
   recommendedIPv4?: { rank: number; value: string[] }[];
@@ -124,6 +129,16 @@ async function onVercelDns(credential: Vercel, binding: PlatformBinding, signal:
   };
 }
 
+async function projectName(credential: Vercel, id: string, signal: AbortSignal) {
+  const project = await request<{ name?: string }>(
+    credential,
+    'check',
+    `/v9/projects/${encodeURIComponent(id)}`,
+    signal,
+  ).catch(() => null);
+  return project?.name ?? id;
+}
+
 export const vercelDomains: DomainAdapter<Vercel> = {
   async zones(credential, signal) {
     const result = await request<{ domains?: { name: string; serviceType?: string }[] }>(
@@ -155,6 +170,33 @@ export const vercelDomains: DomainAdapter<Vercel> = {
     });
     return onVercelDns(credential, await describe(credential, ref, added, signal), signal);
   },
+
+  async owner(credential, site, domain, signal) {
+    const listed = await request<{ projectDomains?: ProjectDomainOwner[] }>(
+      credential,
+      'check',
+      `/v1/domains/${encodeURIComponent(apexOf(domain))}/project-domains?limit=100`,
+      signal,
+    )
+      .then((result) => result.projectDomains ?? [])
+      .catch((error: unknown) => {
+        if (error instanceof DeployError && error.failure.status === 404) return [];
+        throw error;
+      });
+    const matching = listed.filter((entry) => entry.name === domain);
+    const other = matching.find((entry) => entry.projectId !== site.projectRef);
+    return {
+      here: matching.some((entry) => entry.projectId === site.projectRef),
+      elsewhere: other
+        ? `Vercel 项目「${await projectName(credential, other.projectId, signal)}」`
+        : null,
+    };
+  },
+
+  pointsHere: (answer) =>
+    answer.type === 'CNAME'
+      ? /(^|\.)vercel-dns(-\d+)?\.com$|\.vercel\.app$/.test(answer.value)
+      : /^(76\.76\.21|216\.198\.79)\./.test(answer.value),
 
   async bindings(credential, site, signal) {
     const ref = site.projectRef;

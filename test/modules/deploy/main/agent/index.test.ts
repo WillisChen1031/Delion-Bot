@@ -77,15 +77,19 @@ it('asks before binding a domain and adds the filing line only for EdgeOne', () 
   const edgeone = recordDeployment({ ...deployment, provider: 'edgeone', projectRef: 'pages-1' });
 
   const labels = (siteId: string) =>
-    confirmation({ siteId, domain: 'https://Blog.Example.test/' }).fields.map(
+    confirmation({ siteId, apex: 'Example.test', subdomain: 'Blog' }).fields.map(
       (field) => field.label,
     );
 
-  expect(confirmation({ siteId: vercel.id, domain: 'blog.example.test' }).fields).toContainEqual({
-    label: '域名',
-    value: 'blog.example.test',
-  });
-  expect(labels(vercel.id)).toEqual(['平台', '网站', '域名', '解析', '影响']);
-  expect(labels(edgeone.id)).toEqual(['平台', '网站', '域名', '解析', '备案', '影响']);
-  expect(() => confirmation({ siteId: vercel.id, domain: 'not a domain' })).toThrow();
+  expect(
+    confirmation({ siteId: vercel.id, apex: 'example.test', subdomain: 'blog' }).fields,
+  ).toContainEqual({ label: '域名', value: 'blog.example.test' });
+  expect(
+    confirmation({ siteId: vercel.id, apex: 'example.test', subdomain: '@' }).fields,
+  ).toContainEqual({ label: '域名', value: 'example.test' });
+  expect(labels(vercel.id)).toEqual(['平台', '网站', '域名', '冲突检查', '解析', '影响']);
+  expect(labels(edgeone.id)).toEqual(['平台', '网站', '域名', '冲突检查', '解析', '备案', '影响']);
+  expect(() =>
+    confirmation({ siteId: vercel.id, apex: 'example.test', subdomain: 'not a name' }),
+  ).toThrow();
 });

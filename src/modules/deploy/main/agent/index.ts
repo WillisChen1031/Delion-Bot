@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import type { CommandDomain } from '../../../../core/capabilities/commands';
 import { ToolError, tool } from '../../../../core/capabilities/domain-tools';
-import { domainName, providerNames } from '../../contract';
-import { bindDomain, domainOptions, domainStatus } from '../domains';
+import { composeDomain, domainTarget, providerNames } from '../../contract';
+import { bindDomain, checkDomain, domainOptions, domainStatus, recentCheck } from '../domains';
 import { credentialFor, credentialStatus } from '../credentials';
 import { failureOutcome } from '../errors';
 import { getSite, listSites } from '../registry';
@@ -65,25 +65,42 @@ export const deployDomain = {
     ),
     site_domain_options: tool(
       'read',
-      'Look up custom domains for a registered website: domains already bound and their state, domains found in the user’s configured platform accounts with how each would be bound, and the platform’s rules. Run this before site_domain_bind whenever the user has not named the exact domain, then let the user choose.',
+      'Look up custom domains for a registered website: domains already bound and their state, the main domains (apex) found in the user’s configured platform accounts with how each would be bound, and the platform’s rules. Run this first, list the usable main domains, and ask the user which one and what subdomain to put in front of it (@ means the main domain itself). Never suggest or pick a full hostname yourself.',
       z.object({ siteId: z.uuid() }),
       ({ siteId }) => onPlatform(siteId, 'domains', (signal) => domainOptions(siteId, signal)),
     ),
+    site_domain_check: tool(
+      'read',
+      'Check a custom domain for conflicts before binding it: whether the exact hostname already has DNS records, is bound to another site or project on the platform, or is used by another site in this app. apex must be one of the main domains site_domain_options found; subdomain is what the user typed, or @ for the main domain itself. Run it before every site_domain_bind. If any conflict has blocking true, tell the user and do not call site_domain_bind.',
+      domainTarget.extend({ siteId: z.uuid() }),
+      ({ siteId, ...target }) =>
+        onPlatform(siteId, 'check', (signal) => checkDomain(siteId, target, signal)),
+    ),
     site_domain_bind: tool(
       'restrictedWrite',
-      'Bind a custom domain the user chose to a registered website on its platform. Returns the state and any DNS records the user still has to add at their DNS provider; repeat them to the user exactly.',
-      z.object({ siteId: z.uuid(), domain: domainName }),
-      ({ siteId, domain }) =>
-        onPlatform(siteId, 'bind', (signal) => bindDomain(siteId, domain, signal)),
-      ({ siteId, domain }) => {
+      'Bind a custom domain the user chose to a registered website on its platform, after site_domain_check found no blocking conflict. Takes the same apex and subdomain. Checks again and refuses on a blocking conflict. Returns the state and any DNS records the user still has to add at their DNS provider; repeat them to the user exactly.',
+      domainTarget.extend({ siteId: z.uuid() }),
+      ({ siteId, ...target }) =>
+        onPlatform(siteId, 'bind', (signal) => bindDomain(siteId, target, signal)),
+      ({ siteId, ...target }) => {
         const site = getSite(siteId);
         const platform = providerNames[site.provider];
+        const domain = composeDomain(target);
+        const check = recentCheck(siteId, domain);
         return {
           title: '绑定自定义域名',
           fields: [
             { label: '平台', value: platform },
             { label: '网站', value: site.name },
             { label: '域名', value: domain },
+            {
+              label: '冲突检查',
+              value: check
+                ? check.conflicts.length
+                  ? check.conflicts.map((conflict) => conflict.message).join(' ')
+                  : `没发现冲突（查了${check.checked.join('、')}）。`
+                : '确认后先检查冲突，有冲突就不绑定。',
+            },
             { label: '解析', value: dnsField(site.provider) },
             ...(site.provider === 'edgeone' || site.provider === 'edgeone-china'
               ? [

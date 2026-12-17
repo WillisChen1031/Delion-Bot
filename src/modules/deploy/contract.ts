@@ -153,6 +153,25 @@ export const domainName = z
       ),
   );
 
+export const subdomainName = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .regex(
+    /^(?:@|[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*)$/,
+    '子域名只能用字母、数字和连字符，例如 www；要绑定主域名本身就填 @。',
+  );
+
+export const domainTarget = z.object({ apex: domainName, subdomain: subdomainName });
+
+export type DomainTarget = z.infer<typeof domainTarget>;
+
+export function composeDomain({ apex, subdomain }: DomainTarget) {
+  if (subdomain === '@' || subdomain === apex) return apex;
+  const label = subdomain.endsWith(`.${apex}`) ? subdomain.slice(0, -apex.length - 1) : subdomain;
+  return `${label}.${apex}`;
+}
+
 const dnsRecord = z.object({ type: z.string(), name: z.string(), value: z.string() });
 
 export type DnsRecord = z.infer<typeof dnsRecord>;
@@ -187,6 +206,14 @@ const domainOptions = z.object({
 
 export type DomainOptions = z.infer<typeof domainOptions>;
 
+const domainCheck = z.object({
+  domain: z.string(),
+  conflicts: z.array(z.object({ message: z.string(), blocking: z.boolean() })),
+  checked: z.array(z.string()),
+});
+
+export type DomainCheck = z.infer<typeof domainCheck>;
+
 export const deployContract = defineContract(
   'deploy',
   {
@@ -200,8 +227,12 @@ export const deployContract = defineContract(
     copyLink: { input: z.uuid(), output: link },
     openPreview: { input: z.uuid(), output: link },
     domainOptions: { input: z.uuid(), output: domainOptions },
+    checkDomain: {
+      input: domainTarget.extend({ id: z.uuid() }),
+      output: domainCheck,
+    },
     bindDomain: {
-      input: z.object({ id: z.uuid(), domain: domainName }),
+      input: domainTarget.extend({ id: z.uuid() }),
       output: domainBinding,
     },
     domainStatus: { input: z.uuid(), output: z.array(domainBinding) },

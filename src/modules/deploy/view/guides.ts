@@ -36,8 +36,8 @@ export const guides: Record<SiteProvider, Guide> = {
       { name: 'Workers 路由 · 编辑', need: '绑定域名时', why: '把选中的域名绑到网站上。' },
     ],
     steps: [
-      '点上面的按钮，「创建令牌」页面已填好令牌名称，并勾好 Workers 脚本「编辑」和帐户设置「读取」。',
-      '「策略」保持「包括」「所有帐户」，「令牌过期时间」按需选。要绑自定义域名，再加「区域 › 区域 › 读取」和「区域 › Workers 路由 › 编辑」，「区域资源」选「所有区域」。',
+      '点上面的按钮，「创建令牌」页面已填好名称和两条策略，不用再勾：「帐户 策略」是所有帐户的 Workers 脚本编辑和帐户设置读取，「区域 策略」是所有区域的 Workers 路由编辑和区域读取。',
+      '「令牌过期时间」默认「无过期时间」，按需改。',
       '拉到底点「继续以显示摘要」，再点「创建令牌」，复制令牌（只显示一次）粘贴到下面。',
     ],
     access: 'workers.dev 网址默认公开，任何人都能打开。',
@@ -53,12 +53,12 @@ export const guides: Record<SiteProvider, Guide> = {
       { name: '团队 Owner 角色', need: '删除时', why: 'Developer 能发布，只有 Owner 能删除网站。' },
     ],
     steps: [
-      '点上面的按钮打开 Personal access tokens，点 New access token。',
-      '填个名称，Expiration 默认 7 天，到期要重新建，可以选长一点。团队用 SAML 登录要勾上 SAML 那一项。点 Generate token。',
+      '点上面的按钮，直接打开「Create a new personal access token」。',
+      '「Description of your token」填个名称；「Expiration」默认 7 days，到期要重建，可选 30、60、90 days 或 No expiration。团队用 SAML 登录时会多一个 SAML 选项，要勾上。点 Generate token。',
       '复制 Token（离开页面就看不到了），粘贴到下面。',
     ],
     access:
-      '2026 年 7 月 28 日以后创建的团队，新网站默认私有，访客打不开。到 Team settings › General › Visitor access，点 Edit settings，Visibility 选 Public 后 Save。这只管之后新建的网站，已经发布的要在网站自己的 Visitor access 里改成公开。',
+      '2026 年 7 月 28 日以后创建的团队，新网站默认私有，访客打不开。到 Team settings › General › Visitor access，点 Edit settings，Default project visibility 选 Public 后 Save。这只管之后新建的网站，已经发布的要在网站自己的 Visitor access 里改成公开。',
   },
   vercel: {
     summary: 'Token 的 Scope 选 Full Account 或一个团队，不能只选单个项目。',
@@ -75,8 +75,8 @@ export const guides: Record<SiteProvider, Guide> = {
       },
     ],
     steps: [
-      '点上面的按钮打开 Tokens 页面，点 Create Token，填 Token Name。',
-      'Scope 选 Full Account，或选团队再选 All Projects；选好 Expiration，点 Create Token。',
+      '点上面的按钮打开 Tokens 页面，点右上角 Create Token。',
+      '「Token Name」填个名称；「Scope」选 Full Account，或选团队再选 All Projects；「Expiration」选个日期，点 Create Token。',
       '复制 Token（只显示一次），粘贴到下面。',
     ],
     access:
@@ -95,7 +95,7 @@ export const guides: Record<SiteProvider, Guide> = {
     summary: '在中国站 Makers 控制台的 API Token 页创建，国际站的 Token 不能用。',
     permissions: edgeonePermissions,
     steps: [
-      '用中国站账号点上面的按钮，打开 Makers 的「设置」›「API Token」。第一次用要先开通 Makers。',
+      '用中国站账号点上面的按钮，直接打开 Makers「设置」里的「API Token」列表。第一次用要先开通 Makers。',
       '点「创建 API Token」，填「Token 描述」，选「过期时间」，点「提交」。',
       '复制 Token 粘贴到下面，再选加速区域。',
     ],

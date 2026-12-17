@@ -36,8 +36,15 @@ describe('openTokenPage', () => {
     expect(JSON.parse(url.searchParams.get('permissionGroupKeys')!)).toEqual([
       { key: 'workers_scripts', type: 'edit' },
       { key: 'account_settings', type: 'read' },
+      { key: 'workers_routes', type: 'edit' },
+      { key: 'zone', type: 'read' },
     ]);
     expect(url.searchParams.get('accountId')).toBe('*');
     expect(url.searchParams.get('zoneId')).toBe('all');
+  });
+
+  it('opens the Netlify create form itself', async () => {
+    const url = await opened('netlify');
+    expect(url.pathname).toBe('/user/applications/personal');
   });
 });

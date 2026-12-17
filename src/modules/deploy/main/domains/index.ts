@@ -1,16 +1,22 @@
+import { randomBytes } from 'node:crypto';
 import {
+  composeDomain,
+  domainName,
   providerNames,
   type DeployedSite,
   type DomainBinding,
+  type DomainCheck,
   type DomainChoice,
   type DomainOptions,
+  type DomainTarget,
   type SiteProvider,
 } from '../../contract';
 import { probe } from '../access';
 import { credentialFor, credentialStatus, type Credential } from '../credentials';
-import { DeployError } from '../errors';
-import { getSite, setCustomDomain } from '../registry';
+import { DeployError, localFailure } from '../errors';
+import { getSite, listSites, setCustomDomain } from '../registry';
 import { cloudflareDomains } from './cloudflare';
+import { lookupName, type Answer } from './dns';
 import { edgeoneChinaDomains, edgeoneDomains } from './edgeone';
 import { netlifyDomains } from './netlify';
 import type { DomainAdapter, PlatformBinding, Zone } from './types';
@@ -102,19 +108,6 @@ export async function domainStatus(siteId: string, signal: AbortSignal) {
   return checked(site, bindings, signal);
 }
 
-export async function bindDomain(siteId: string, domain: string, signal: AbortSignal) {
-  const site = getSite(siteId);
-  const binding = await adapterFor(site.provider).bind(
-    credentialFor(site.provider),
-    site,
-    domain,
-    signal,
-  );
-  const settled = await settle(binding, signal);
-  if (settled.state === 'active') setCustomDomain(site.id, domain);
-  return settled;
-}
-
 function choice(target: SiteProvider, listedBy: SiteProvider, zone: Zone): DomainChoice {
   const base = { domain: zone.name, listedBy, dnsHere: zone.dnsHere };
   const where = providerNames[listedBy];
@@ -153,16 +146,12 @@ const message = (error: unknown) =>
       ? error.message
       : String(error);
 
-export async function domainOptions(siteId: string, signal: AbortSignal): Promise<DomainOptions> {
-  const site = getSite(siteId);
+async function listChoices(site: DeployedSite, signal: AbortSignal) {
   const configured = credentialStatus().configured;
   const sources = listers.filter((provider) => configured[provider]);
-  const [bound, listed] = await Promise.all([
-    domainStatus(siteId, signal),
-    Promise.allSettled(
-      sources.map((provider) => adapterFor(provider).zones!(credentialFor(provider), signal)),
-    ),
-  ]);
+  const listed = await Promise.allSettled(
+    sources.map((provider) => adapterFor(provider).zones!(credentialFor(provider), signal)),
+  );
   const choices: DomainChoice[] = [];
   const lookupErrors: DomainOptions['lookupErrors'] = [];
   listed.forEach((result, index) => {
@@ -184,5 +173,161 @@ export async function domainOptions(siteId: string, signal: AbortSignal): Promis
     .filter(
       (item, index, list) => list.findIndex((other) => other.domain === item.domain) === index,
     );
-  return { bound, choices: unique, rules: rules[site.provider], lookupErrors };
+  return { choices: unique, lookupErrors };
+}
+
+export async function domainOptions(siteId: string, signal: AbortSignal): Promise<DomainOptions> {
+  const site = getSite(siteId);
+  const [bound, { choices, lookupErrors }] = await Promise.all([
+    domainStatus(siteId, signal),
+    listChoices(site, signal),
+  ]);
+  return { bound, choices, rules: rules[site.provider], lookupErrors };
+}
+
+async function resolveTarget(siteId: string, target: DomainTarget, signal: AbortSignal) {
+  const site = getSite(siteId);
+  const parsed = domainName.safeParse(composeDomain(target));
+  if (!parsed.success)
+    throw localFailure('check', parsed.error.issues[0]?.message ?? '域名格式不对。', site.provider);
+  const { choices } = await listChoices(site, signal);
+  const usable = choices.filter((item) => item.binding !== 'unsupported');
+  const picked = choices.find((item) => item.domain === target.apex);
+  if (picked?.binding === 'unsupported') throw localFailure('check', picked.note, site.provider);
+  if (usable.length && !picked)
+    throw localFailure(
+      'check',
+      `主域名要从账号里查到的域名里选：${usable.map((item) => item.domain).join('、')}。`,
+      site.provider,
+    );
+  return { site, domain: parsed.data, listed: Boolean(picked) };
+}
+
+const checks = new Map<string, { at: number; check: DomainCheck }>();
+
+export function recentCheck(siteId: string, domain: string) {
+  const entry = checks.get(`${siteId}:${domain}`);
+  return entry && Date.now() - entry.at < 10 * 60_000 ? entry.check : null;
+}
+
+const same = (a: Answer[], b: Answer[]) =>
+  a.length === b.length && a.every((answer) => b.some((other) => other.value === answer.value));
+
+const shown = (answers: Answer[]) =>
+  answers.map((answer) => `${answer.type} ${answer.value}`).join('、');
+
+function dnsConflict(
+  site: DeployedSite,
+  domain: string,
+  apex: string,
+  answers: Answer[],
+  wildcard: Answer[],
+) {
+  const platform = providerNames[site.provider];
+  if (!answers.length) return null;
+  if (domain !== apex && same(answers, wildcard))
+    return {
+      blocking: false,
+      message: `${apex} 有通配记录（*.${apex}），${domain} 现在跟着它解析（${shown(answers)}）。绑定后为 ${domain} 加的记录会优先生效。`,
+    };
+  if (answers.some((answer) => adapterFor(site.provider).pointsHere(answer, site)))
+    return {
+      blocking: false,
+      message: `${domain} 已经解析到 ${platform}（${shown(answers)}）。`,
+    };
+  return {
+    blocking: true,
+    message:
+      site.provider === 'cloudflare'
+        ? `${domain} 在 DNS 里已经有记录（${shown(answers)}）。Cloudflare 不能把已有记录的名字绑给 Worker：先在 Cloudflare 的 DNS 记录里删掉它，或者换一个子域名。`
+        : `${domain} 在 DNS 里已经有记录（${shown(answers)}），指向别处。绑定后要把它改成平台给出的值，原来用这个名字的服务会打不开。确定不要了就先删掉旧记录再检查，或者换一个子域名。`,
+  };
+}
+
+export async function checkDomain(
+  siteId: string,
+  target: DomainTarget,
+  signal: AbortSignal,
+): Promise<DomainCheck> {
+  const { site, domain, listed } = await resolveTarget(siteId, target, signal);
+  const platform = providerNames[site.provider];
+  const conflicts: DomainCheck['conflicts'] = [];
+  const checked = ['Delion Bot 里登记的网站'];
+  const other = listSites().find((entry) => entry.id !== site.id && entry.customDomain === domain);
+  if (other)
+    conflicts.push({
+      blocking: true,
+      message: `${domain} 已经是 Delion Bot 里网站「${other.name}」（${providerNames[other.provider]}）的自定义域名。`,
+    });
+  const [owner, answers, wildcard] = await Promise.allSettled([
+    adapterFor(site.provider).owner(credentialFor(site.provider), site, domain, signal),
+    lookupName(domain, signal),
+    domain === target.apex
+      ? Promise.resolve([])
+      : lookupName(`delion-${randomBytes(6).toString('hex')}.${target.apex}`, signal),
+  ]);
+  const here = owner.status === 'fulfilled' && owner.value.here;
+  if (owner.status === 'fulfilled') {
+    checked.push(`${platform} 上已绑定的域名`);
+    if (owner.value.here)
+      conflicts.push({
+        blocking: true,
+        message: `${domain} 已经绑在这个网站上了，不用再绑。状态在「已绑定」里看。`,
+      });
+    if (owner.value.elsewhere)
+      conflicts.push({
+        blocking: true,
+        message: `${domain} 已经绑在 ${owner.value.elsewhere} 上。先在那里解绑，或者换一个子域名。`,
+      });
+  } else
+    conflicts.push({
+      blocking: false,
+      message: `没能查 ${platform} 上有没有别的网站用了 ${domain}（${message(owner.reason)}）。`,
+    });
+  if (answers.status === 'fulfilled') {
+    checked.push('公共 DNS 解析');
+    const found = here
+      ? null
+      : dnsConflict(
+          site,
+          domain,
+          target.apex,
+          answers.value,
+          wildcard.status === 'fulfilled' ? wildcard.value : [],
+        );
+    if (found) conflicts.push(found);
+  } else
+    conflicts.push({
+      blocking: false,
+      message: `没能查 ${domain} 的 DNS 解析（${message(answers.reason)}）。`,
+    });
+  if (!listed)
+    conflicts.push({
+      blocking: false,
+      message: `${target.apex} 没在你已配置的平台账号里查到，是手动填的主域名。`,
+    });
+  const check = { domain, conflicts, checked };
+  checks.set(`${site.id}:${domain}`, { at: Date.now(), check });
+  return check;
+}
+
+export async function bindDomain(siteId: string, target: DomainTarget, signal: AbortSignal) {
+  const check = await checkDomain(siteId, target, signal);
+  const site = getSite(siteId);
+  const blocking = check.conflicts.filter((conflict) => conflict.blocking);
+  if (blocking.length)
+    throw localFailure(
+      'check',
+      `没有绑定：${blocking.map((conflict) => conflict.message).join(' ')}`,
+      site.provider,
+    );
+  const binding = await adapterFor(site.provider).bind(
+    credentialFor(site.provider),
+    site,
+    check.domain,
+    signal,
+  );
+  const settled = await settle(binding, signal);
+  if (settled.state === 'active') setCustomDomain(site.id, check.domain);
+  return settled;
 }

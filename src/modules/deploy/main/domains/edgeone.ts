@@ -65,6 +65,30 @@ async function rows(
   );
 }
 
+interface PagesProject {
+  ProjectId?: string;
+  Name?: string;
+  CustomDomains?: { Domain?: string }[] | null;
+}
+
+async function projects(site: EdgeOneSite, credential: EdgeOne, signal: AbortSignal) {
+  const found: PagesProject[] = [];
+  for (let offset = 0; offset < 500; offset += 100) {
+    const result = await edgeoneCall<{ Projects?: PagesProject[]; TotalCount?: number }>(
+      site,
+      credential,
+      'check',
+      'DescribePagesProjects',
+      { Offset: offset, Limit: 100, OrderBy: 'CreatedOn' },
+      signal,
+    );
+    const batch = result.Projects ?? [];
+    found.push(...batch);
+    if (batch.length < 100 || found.length >= (result.TotalCount ?? 0)) break;
+  }
+  return found;
+}
+
 const edgeoneDomainAdapter = (site: EdgeOneSite): DomainAdapter<EdgeOne> => ({
   async bind(credential, deployed, domain, signal) {
     await edgeoneCall(
@@ -89,6 +113,20 @@ const edgeoneDomainAdapter = (site: EdgeOneSite): DomainAdapter<EdgeOne> => ({
   async bindings(credential, deployed, signal) {
     return (await rows(site, credential, deployed.projectRef, signal)).map(binding);
   },
+
+  async owner(credential, deployed, domain, signal) {
+    const matching = (await projects(site, credential, signal)).filter((project) =>
+      (project.CustomDomains ?? []).some((entry) => entry.Domain === domain),
+    );
+    const other = matching.find((project) => project.ProjectId !== deployed.projectRef);
+    return {
+      here: matching.some((project) => project.ProjectId === deployed.projectRef),
+      elsewhere: other ? `EdgeOne 项目「${other.Name ?? other.ProjectId ?? '未知'}」` : null,
+    };
+  },
+
+  pointsHere: (answer) =>
+    answer.type === 'CNAME' && /edgeone|(^|\.)dnse\d*\.com$/.test(answer.value),
 });
 
 export const edgeoneDomains = edgeoneDomainAdapter('global');
