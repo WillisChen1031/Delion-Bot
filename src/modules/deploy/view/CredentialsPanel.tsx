@@ -111,13 +111,17 @@ export function CredentialsPanel() {
                 key={provider}
                 settingId={`sites-credential-${provider}`}
                 title={
-                  <span className="flex items-center gap-2">
-                    {providerNames[provider]}
-                    <StatusPill size="sm" tone={data.configured[provider] ? 'green' : 'neutral'}>
+                  <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className="whitespace-nowrap">{providerNames[provider]}</span>
+                    <StatusPill
+                      className="whitespace-nowrap"
+                      size="sm"
+                      tone={data.configured[provider] ? 'green' : 'neutral'}
+                    >
                       {data.configured[provider] ? '已保存' : '未配置'}
                     </StatusPill>
                     {isEdgeOne(provider) && data.certificateKey[provider] && (
-                      <StatusPill size="sm" tone="green">
+                      <StatusPill className="whitespace-nowrap" size="sm" tone="green">
                         证书密钥已保存
                       </StatusPill>
                     )}
