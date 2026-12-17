@@ -1,5 +1,6 @@
 import { hostPorts } from '../../../core/ports';
 import type { SiteAccess, SiteProvider } from '../contract';
+import { plainNetwork } from './errors';
 import { deadline, wait } from './http';
 
 export type AccessHint = Omit<SiteAccess, 'checkedAt'>;
@@ -19,7 +20,7 @@ function reason(error: unknown) {
     return '超时';
   const message = error instanceof Error ? error.message : String(error);
   if (/redirect/i.test(message)) return '网址会跳转到别处，没法确认跳到哪里';
-  return message.slice(0, 120) || '网络错误';
+  return plainNetwork(message);
 }
 
 async function once(url: string, signal: AbortSignal): Promise<Probe & { retry: boolean }> {

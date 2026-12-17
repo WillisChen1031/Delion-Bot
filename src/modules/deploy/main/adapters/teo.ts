@@ -50,7 +50,6 @@ export async function teoCall<T>(
           secretKey: key.secretKey,
         }),
         'Content-Type': tc3ContentType,
-        Host: host,
         'X-TC-Action': action,
         'X-TC-Timestamp': String(timestamp),
         'X-TC-Version': '2022-09-01',

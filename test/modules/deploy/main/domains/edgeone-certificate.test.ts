@@ -65,7 +65,8 @@ describe('certify', () => {
       /^TC3-HMAC-SHA256 Credential=fake-secret-id\/\d{4}-\d{2}-\d{2}\/teo\/tc3_request, /,
     );
     expect(headers['x-tc-version']).toBe('2022-09-01');
-    expect(headers.host).toBe('teo.tencentcloudapi.com');
+    expect(headers.host).toBeUndefined();
+    expect(headers.authorization).toContain('SignedHeaders=content-type;host;x-tc-action');
     expect(JSON.stringify(platform.calls)).not.toContain('fake-secret-key');
 
     expect(await certify('edgeone-china', key, 'zone-1', 'test2.mine.test', signal, now)).toContain(
@@ -141,6 +142,23 @@ describe('certify', () => {
       '腾讯云没有接受申请：CNAME 未切换或者源站未路由到EO服务器（OperationDenied）',
     );
 
+    fakePlatform().on('POST', china, () => {
+      throw new Error('net::ERR_INVALID_ARGUMENT');
+    });
+    const unsent = await certify('edgeone-china', key, 'zone-9', 'test2.mine.test', signal, now);
+    expect(unsent).toMatch(
+      /^Delion Bot 的请求没能从这台电脑发到腾讯云（.+net::ERR_INVALID_ARGUMENT）/,
+    );
+    expect(unsent).toContain('跟你的密钥和网络无关');
+    expect(unsent).not.toContain('没有接受申请');
+
+    fakePlatform().on('POST', china, () => {
+      throw new Error('net::ERR_TIMED_OUT');
+    });
+    expect(await certify('edgeone-china', key, 'zone-9', 'test2.mine.test', signal, now)).toMatch(
+      /^没能连上腾讯云 API（连接超时，net::ERR_TIMED_OUT），请检查这台电脑的网络或代理/,
+    );
+
     const none = fakePlatform();
     expect(
       await certify('edgeone-china', key, undefined, 'test2.mine.test', signal, now),
@@ -154,6 +172,24 @@ describe('checkCertificateKey', () => {
     fakePlatform().on('POST', china, failure('AuthFailure.SecretIdNotFound'));
     await expect(checkCertificateKey('edgeone-china', key, [], signal)).rejects.toThrow(
       '腾讯云不认这个 API 密钥',
+    );
+  });
+
+  it('does not count a key as checked when no reply came back', async () => {
+    fakePlatform().on('POST', china, () => {
+      throw new Error('net::ERR_INVALID_ARGUMENT');
+    });
+    await expect(checkCertificateKey('edgeone-china', key, [], signal)).rejects.toThrow(
+      /^没能验证这个密钥。Delion Bot 的请求没能从这台电脑发到腾讯云/,
+    );
+
+    fakePlatform()
+      .on('POST', china, reply({ Zones: [] }))
+      .on('POST', china, () => {
+        throw new Error('net::ERR_CONNECTION_RESET');
+      });
+    await expect(checkCertificateKey('edgeone-china', key, ['zone-1'], signal)).rejects.toThrow(
+      '没能验证这个密钥能不能查站点 zone-1 的证书。没能连上腾讯云 API（连接被对方断开，net::ERR_CONNECTION_RESET）',
     );
   });
 

@@ -25,6 +25,22 @@ export function respond(body: unknown, status = 200) {
   return new Response(body === undefined ? null : JSON.stringify(body), { status });
 }
 
+const refusedHeaders: Record<string, string> = {
+  connection: 'net::ERR_INVALID_ARGUMENT',
+  'content-length': 'net::ERR_INVALID_ARGUMENT',
+  cookie2: 'net::ERR_INVALID_ARGUMENT',
+  host: 'net::ERR_INVALID_ARGUMENT',
+  'keep-alive': 'net::ERR_INVALID_ARGUMENT',
+  te: 'net::ERR_INVALID_ARGUMENT',
+  trailer: 'net::ERR_INVALID_ARGUMENT',
+  'transfer-encoding': 'net::ERR_INVALID_ARGUMENT',
+  upgrade: 'net::ERR_INVALID_ARGUMENT',
+  'proxy-authorization': 'net::ERR_INVALID_ARGUMENT',
+  'proxy-connection': 'net::ERR_INVALID_ARGUMENT',
+  origin: 'net::ERR_FAILED',
+  referer: 'net::ERR_BLOCKED_BY_CLIENT',
+};
+
 export function fakePlatform() {
   const routes: Route[] = [];
   const calls: Call[] = [];
@@ -39,6 +55,8 @@ export function fakePlatform() {
       headers: Object.fromEntries(new Headers(init.headers).entries()),
       body: init.body,
     };
+    const refused = Object.keys(call.headers).find((name) => refusedHeaders[name]);
+    if (refused) throw new Error(refusedHeaders[refused]);
     calls.push(call);
     const index = routes.findIndex(
       (route) =>

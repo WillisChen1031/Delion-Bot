@@ -41,6 +41,29 @@ function causeCode(error: unknown): string | null {
   return null;
 }
 
+const networkReasons: [RegExp, string][] = [
+  [/ERR_INVALID_ARGUMENT/, '请求没能从这台电脑发出去'],
+  [/ERR_NAME_NOT_RESOLVED|ERR_NAME_RESOLUTION_FAILED|ENOTFOUND|EAI_AGAIN/, '域名还解析不到地址'],
+  [/ERR_INTERNET_DISCONNECTED|ERR_NETWORK_CHANGED|ENETDOWN|ENETUNREACH/, '这台电脑现在连不上网'],
+  [/ERR_PROXY|ERR_TUNNEL_CONNECTION_FAILED/, '连不上这台电脑设置的代理'],
+  [/ERR_CONNECTION_REFUSED|ECONNREFUSED/, '对方拒绝了连接'],
+  [/ERR_CONNECTION_(RESET|CLOSED|ABORTED)|ERR_EMPTY_RESPONSE|ECONNRESET/, '连接被对方断开'],
+  [/TIMED_OUT|ETIMEDOUT|UND_ERR_CONNECT_TIMEOUT/, '连接超时'],
+  [/ERR_CERT_COMMON_NAME_INVALID/, 'https 证书上的域名对不上，多半还在用平台的共享证书'],
+  [/ERR_CERT_/, 'https 证书无效'],
+  [/ERR_SSL_|ERR_BAD_SSL|VERSION_OR_CIPHER_MISMATCH/, 'https 连接没建立起来，多半还没有证书'],
+];
+
+export function plainNetwork(message: string): string {
+  const code = message.match(/net::ERR_[A-Z_]+|\bE[A-Z]{3,}\b/)?.[0];
+  const known = networkReasons.find(([pattern]) => pattern.test(message))?.[1];
+  if (known) return `${known}，${code ?? message.slice(0, 80)}`;
+  return message.slice(0, 120) || '网络错误';
+}
+
+export const unsent = (failure: DeployFailure) =>
+  failure.status === null && /ERR_INVALID_ARGUMENT/.test(failure.message);
+
 export function networkFailure(
   provider: SiteProvider | null,
   stage: string,
@@ -54,7 +77,7 @@ export function networkFailure(
     name === 'TimeoutError' ||
     (code !== null && retryableCodes.has(code)) ||
     message === 'fetch failed' ||
-    (message.startsWith('net::ERR_') && !/^net::ERR_(CERT|SSL)_/.test(message));
+    (message.startsWith('net::ERR_') && !/^net::ERR_(CERT|SSL|INVALID_ARGUMENT)/.test(message));
   return new DeployError({ provider, stage, status: null, code, message, retryable });
 }
 

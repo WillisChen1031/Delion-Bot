@@ -26,7 +26,7 @@ const certificateText = (credential: EdgeOne) =>
   credential.certificateKey ? keyedCertificate : manualCertificate;
 
 const recordsLater =
-  'EdgeOne 要你添加的 CNAME 一般过一两分钟才出现：稍后再查一次状态，或者到控制台这个 Pages 项目的「域名管理」里看（域名的 DNS 也在 EdgeOne 时，可能已经自动添加）。';
+  'EdgeOne 要过几分钟才给出要添加的 CNAME，有时超过五分钟：过几分钟再查一次状态，或者到控制台这个 Pages 项目的「域名管理」里看（域名的 DNS 也在 EdgeOne 时，可能已经自动添加）。';
 
 function binding(
   site: EdgeOneSite,
@@ -37,20 +37,18 @@ function binding(
   const key = credential.certificateKey;
   const proof = row.OwnershipVerification?.DnsVerification;
   const ready = row.Status?.toLowerCase() === 'online';
-  const records = ready
-    ? []
-    : [
-        ...(proof?.RecordValue
-          ? [
-              {
-                type: proof.RecordType ?? 'TXT',
-                name: proof.Subdomain ?? row.Domain,
-                value: proof.RecordValue,
-              },
-            ]
-          : []),
-        ...(row.Cname ? [{ type: 'CNAME', name: row.Domain, value: row.Cname }] : []),
-      ];
+  const cname = row.Cname ? [{ type: 'CNAME', name: row.Domain, value: row.Cname }] : [];
+  const records =
+    ready || !proof?.RecordValue
+      ? cname
+      : [
+          {
+            type: proof.RecordType ?? 'TXT',
+            name: proof.Subdomain ?? row.Domain,
+            value: proof.RecordValue,
+          },
+          ...cname,
+        ];
   return {
     domain: row.Domain,
     ready,
@@ -62,7 +60,7 @@ function binding(
         certify(edgeoneProviders[site], key, row.ZoneId, row.Domain, signal),
     }),
     note: ready
-      ? 'EdgeOne 显示这个域名已生效。'
+      ? `EdgeOne 那边已经接入这个域名，还要等域名的 DNS 解析生效。${cname.length ? '请确认域名的 DNS 服务商里有下面这条 CNAME 记录。' : ''}`
       : records.length
         ? `请在域名的 DNS 服务商添加下面的记录，主机记录按平台给出的填写。生效后 EdgeOne 会自动验证；长时间没有通过时，到控制台项目的「域名管理」里点验证。${certificate}`
         : `EdgeOne 已接受绑定，还没给出要添加的记录。${recordsLater}${certificate}`,

@@ -1,6 +1,6 @@
 import { certificateActions, type EdgeOneProvider, type PermissionGap } from '../../contract';
 import { teoCall, teoKeyRejected, teoUnauthorized, type TeoKey } from '../adapters/teo';
-import { DeployError } from '../errors';
+import { DeployError, plainNetwork, unsent, type DeployFailure } from '../errors';
 
 const byHand = '也可以到 EdgeOne 控制台这个 Pages 项目的「域名管理」里手动申请。';
 
@@ -9,6 +9,11 @@ interface HostCertificate {
   Mode?: string;
   HostCertInfo?: { List?: { Status?: string }[] | null } | null;
 }
+
+const unreachable = (failure: DeployFailure) =>
+  unsent(failure)
+    ? `Delion Bot 的请求没能从这台电脑发到腾讯云（${plainNetwork(failure.message)}）。这是 Delion Bot 自己的问题，跟你的密钥和网络无关，请更新 Delion Bot 后再试。`
+    : `没能连上腾讯云 API（${plainNetwork(failure.message)}），请检查这台电脑的网络或代理后再试。`;
 
 const applied = new Map<string, number>();
 
@@ -35,8 +40,9 @@ async function hostCertificate(
 function explain(error: unknown, action: string, zone: string, signal: AbortSignal) {
   signal.throwIfAborted();
   if (!(error instanceof DeployError))
-    return `没能连上腾讯云 API（${error instanceof Error ? error.message : String(error)}）。${byHand}`;
-  const { code, message } = error.failure;
+    return `没能连上腾讯云 API（${plainNetwork(error instanceof Error ? error.message : String(error))}）。${byHand}`;
+  const { code, message, status } = error.failure;
+  if (status === null) return `${unreachable(error.failure)}${byHand}`;
   if (teoKeyRejected(code))
     return `腾讯云不认这个 API 密钥（${code}）：到 设置 › 网站发布 › EdgeOne 重新填写 SecretId 和 SecretKey。${byHand}`;
   if (teoUnauthorized(code))
@@ -107,6 +113,11 @@ export async function checkCertificateKey(
     await teoCall(provider, key, 'permissions', 'DescribeZones', { Offset: 0, Limit: 1 }, signal);
   } catch (error) {
     if (!(error instanceof DeployError)) throw error;
+    if (error.failure.status === null)
+      throw new DeployError({
+        ...error.failure,
+        message: `没能验证这个密钥。${unreachable(error.failure)}`,
+      });
     if (teoKeyRejected(error.failure.code))
       throw new DeployError({
         ...error.failure,
@@ -126,6 +137,11 @@ export async function checkCertificateKey(
       );
     } catch (error) {
       if (!(error instanceof DeployError)) throw error;
+      if (error.failure.status === null)
+        throw new DeployError({
+          ...error.failure,
+          message: `没能验证这个密钥能不能查站点 ${zone} 的证书。${unreachable(error.failure)}`,
+        });
       if (!teoUnauthorized(error.failure.code)) continue;
       gaps.push({
         name: `teo:DescribeHostCertificates（站点 ${zone}）`,

@@ -6,6 +6,7 @@ import {
   failureOutcome,
   localFailure,
   networkFailure,
+  plainNetwork,
   platformFailure,
 } from '../../../../src/modules/deploy/main/errors';
 import { json, send, type ErrorReader } from '../../../../src/modules/deploy/main/http';
@@ -160,5 +161,29 @@ describe('plainCredentialRefusal', () => {
         'vercel',
       ),
     ).toBeNull();
+  });
+});
+
+describe('plainNetwork', () => {
+  it('says what a network error means and keeps the code', () => {
+    expect(plainNetwork('net::ERR_NAME_NOT_RESOLVED')).toBe(
+      '域名还解析不到地址，net::ERR_NAME_NOT_RESOLVED',
+    );
+    expect(plainNetwork('net::ERR_CERT_COMMON_NAME_INVALID')).toBe(
+      'https 证书上的域名对不上，多半还在用平台的共享证书，net::ERR_CERT_COMMON_NAME_INVALID',
+    );
+    expect(plainNetwork('net::ERR_INVALID_ARGUMENT')).toBe(
+      '请求没能从这台电脑发出去，net::ERR_INVALID_ARGUMENT',
+    );
+    expect(plainNetwork('getaddrinfo ENOTFOUND example.test')).toBe(
+      '域名还解析不到地址，ENOTFOUND',
+    );
+    expect(plainNetwork('something odd')).toBe('something odd');
+  });
+
+  it('does not retry a request Electron refused to send', () => {
+    expect(
+      networkFailure(null, 'x', new Error('net::ERR_INVALID_ARGUMENT')).failure.retryable,
+    ).toBe(false);
   });
 });

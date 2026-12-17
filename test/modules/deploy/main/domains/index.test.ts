@@ -487,13 +487,23 @@ describe('public DNS on a pending binding', () => {
       '现在指向 CNAME old.example.net，还不是',
     );
 
+    answers();
+    const unresolved = () => {
+      throw new Error('net::ERR_NAME_NOT_RESOLVED');
+    };
     fakePlatform()
-      .on('POST', edgeone, pending('online', ''))
-      .on('GET', 'https://test1.mine.test/', unreachable)
-      .on('GET', 'http://test1.mine.test/', unreachable);
+      .on('POST', edgeone, pending('online'))
+      .on('GET', 'https://test1.mine.test/', unresolved)
+      .on('GET', 'http://test1.mine.test/', unresolved);
     const online = (await domainStatus(pages.id, signal))[0]!;
-    expect(online.state).toBe('pending');
-    expect(online.note).toMatch(/已生效。.+现在还打不开.+申请免费证书/);
+    expect(online).toMatchObject({
+      state: 'pending',
+      records: [{ type: 'CNAME', name: 'test1.mine.test', value: target }],
+    });
+    expect(online.note).toMatch(
+      /^EdgeOne 那边已经接入这个域名，还要等域名的 DNS 解析生效。请确认.+下面这条 CNAME 记录。 公共 DNS 里还查不到 test1\.mine\.test 的解析。 现在还打不开（域名还解析不到地址，net::ERR_NAME_NOT_RESOLVED）.+申请免费证书/,
+    );
+    expect(online.note).not.toContain('已生效');
     expect(findSite(pages.id)).toMatchObject({
       pendingDomains: [{ domain: 'test1.mine.test', state: 'pending' }],
     });
