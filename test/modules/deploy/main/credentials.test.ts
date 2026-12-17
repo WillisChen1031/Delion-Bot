@@ -192,6 +192,19 @@ describe('saveCertificateKey', () => {
     );
     expect(credentialStatus().certificateKey.edgeone).toBe(false);
   });
+
+  it('says so when the key did not reach the secret store', async () => {
+    await saveCredential({ provider: 'edgeone', token: 'fake-edgeone', area: 'overseas' }, accept);
+    const write = vi.spyOn(hostPorts().secrets, 'write').mockImplementation(() => {});
+    try {
+      await expect(
+        saveCertificateKey({ provider: 'edgeone', ...key }, async () => []),
+      ).rejects.toThrow('没能把腾讯云 API 密钥写进这台电脑的凭据存储');
+    } finally {
+      write.mockRestore();
+    }
+    expect(credentialStatus().certificateKey.edgeone).toBe(false);
+  });
 });
 
 it('never stores credentials anywhere but the secrets port', async () => {

@@ -111,6 +111,9 @@ export async function saveCertificateKey(
   const next = { ...saved, certificateKey: key };
   const gaps = await check(provider, next);
   write({ ...read(), [provider]: next });
+  const kept = read()[provider]?.certificateKey;
+  if (kept?.secretId !== key.secretId || kept.secretKey !== key.secretKey)
+    throw new Error('没能把腾讯云 API 密钥写进这台电脑的凭据存储，请再保存一次。');
   changed();
   return { gaps, status: credentialStatus() };
 }

@@ -199,6 +199,9 @@ EdgeOne 项目的加速区域含中国大陆（`global` 或 `mainland`，按 `De
 
 可选。在 设置 › 网站发布 › EdgeOne（国际站、中国站各自一份）点「自动申请证书」，填腾讯云 API 密钥（SecretId、SecretKey）。密钥和 Token 存在一起，不回显、不进日志、不给模型；移除 EdgeOne 凭据时一起删掉，替换 Token 时保留。不填时一切照旧：到「只差 HTTPS 证书」时提示去控制台「域名管理」申请。
 
+- 保存（`saveCertificateKey`）：先只读校验密钥和权限，通过后写进凭据存储，再读回来核对；读回的不是刚填的密钥就报「没能把腾讯云 API 密钥写进这台电脑的凭据存储」，界面显示「没有保存：」加原因。保存成功弹出提示「已保存腾讯云 API 密钥」。已填了内容或正在保存时，点弹窗外面或按 Esc 不会关掉弹窗，免得白填。
+- 已保存时：这一行显示「证书密钥已保存」，按钮叫「证书密钥」；打开弹窗显示已保存（不显示内容），可以「更换密钥」（填新的，验证通过后替换）或「移除密钥」。
+
 - 接口：腾讯云 API 3.0 的 `teo`（版本 `2022-09-01`，TC3-HMAC-SHA256 签名，代码在 `src/modules/deploy/main/adapters/tc3-sign.ts` 和 `teo.ts`）。中国站用 `teo.tencentcloudapi.com`，国际站用 `teo.intl.tencentcloudapi.com`。错误在 HTTP 200 的 `Response.Error` 里。
 - 站点 ID（ZoneId）：不用密钥列站点，直接取 Pages 接口 `DescribePagesZoneCustomDomains` 返回的这个域名的 `ZoneId`。
 - 流程（`src/modules/deploy/main/domains/edgeone-certificate.ts`）：域名状态到「只差 HTTPS 证书」时，先 `DescribeHostCertificates`（按 `host` 过滤）看现状。已经是用户自己上传的证书（`Mode` 为 `sslcert`）就不动；已经是免费证书且没失败，就报告状态（已部署、签发中、申请中）；否则调 `ModifyHostsCertificate`（`Hosts` 为这个域名，`Mode` 为 `eofreecert`）申请免费证书。失败后半小时内不再重复申请，之后再查状态时再申请一次。NS 接入和 CNAME 接入都用 `eofreecert`：走到这一步说明 http 已经能打开、流量已到 EdgeOne，平台能自动完成验证，所以不调 `ApplyFreeCertificate`。

@@ -22,6 +22,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { SettingRow } from '../../../ui/SettingRow';
 import { SettingsGroup } from '../../../ui/SettingsGroup';
 import { StatusPill } from '../../../ui/StatusPill';
+import { showToast } from '../../../ui/Toast';
 import {
   certificatePolicy,
   edgeoneAreas,
@@ -117,7 +118,7 @@ export function CredentialsPanel() {
                     </StatusPill>
                     {isEdgeOne(provider) && data.certificateKey[provider] && (
                       <StatusPill size="sm" tone="green">
-                        自动申请证书
+                        证书密钥已保存
                       </StatusPill>
                     )}
                   </span>
@@ -414,21 +415,35 @@ function CertificateKeyDialog({
   const [secretId, setSecretId] = useState('');
   const [secretKey, setSecretKey] = useState('');
   const [copied, setCopied] = useState<'done' | 'failed' | null>(null);
+  const [replacing, setReplacing] = useState(false);
   const cache = useQueryClient();
   const save = useMutation({
     mutationFn: () => deployClient.saveCertificateKey({ provider, secretId, secretKey }),
-    onSuccess: (result) => cache.setQueryData(credentialsKey, result.status),
+    onSuccess: (result) => {
+      cache.setQueryData(credentialsKey, result.status);
+      showToast({
+        variant: 'success',
+        title: '已保存腾讯云 API 密钥',
+        description: `${name} 的自定义域名到「只差 HTTPS 证书」时，Delion Bot 会自动申请免费证书。`,
+      });
+    },
   });
   const remove = useMutation({
     mutationFn: () => deployClient.removeCertificateKey(provider),
     onSuccess: (next) => {
       cache.setQueryData(credentialsKey, next);
+      showToast({ variant: 'success', title: '已移除腾讯云 API 密钥' });
       onClose();
     },
   });
   const open = useMutation({ mutationFn: () => deployClient.openCertificateKeyPage(provider) });
   const busy = save.isPending || remove.isPending;
   const ready = secretId.trim() && secretKey.trim();
+  const typed = Boolean(secretId || secretKey);
+  const editing = !saved || replacing || Boolean(save.data);
+  const keepOpen = (event: Event) => {
+    if (busy || typed) event.preventDefault();
+  };
   const reset = () => (save.isError || save.isSuccess) && save.reset();
   const copy = () =>
     navigator.clipboard.writeText(certificatePolicy).then(
@@ -437,15 +452,19 @@ function CertificateKeyDialog({
     );
   return (
     <Dialog onOpenChange={(next) => !next && !busy && onClose()} open>
-      <DialogContent size="lg">
+      <DialogContent onEscapeKeyDown={keepOpen} onInteractOutside={keepOpen} size="lg">
         <DialogHeader>
           <DialogTitle>{name} · 自动申请证书</DialogTitle>
           <DialogClose aria-label={`关闭 ${name} 证书密钥`} disabled={busy} />
         </DialogHeader>
-        <DialogDescription>
-          {guide.summary}
-          {saved && ' 现在已经填了密钥，重新填写会替换它。'}
-        </DialogDescription>
+        <DialogDescription>{guide.summary}</DialogDescription>
+        {saved && !save.data && (
+          <p className="mt-2 text-ui-callout text-ink">
+            已保存腾讯云 API 密钥（为了安全不显示内容）。自定义域名到「只差 HTTPS 证书」时，Delion
+            Bot 会用它自动申请免费证书。
+            {replacing && ' 在下面填新的密钥，验证通过后替换它。'}
+          </p>
+        )}
         <div className="mt-2 flex flex-wrap gap-2">
           <Button onClick={() => open.mutate()} size="sm" type="button" variant="secondary">
             打开腾讯云访问管理
@@ -460,64 +479,84 @@ function CertificateKeyDialog({
           <ErrorText>没能复制。策略内容是：{certificatePolicy.replace(/\s+/g, ' ')}</ErrorText>
         )}
         <GuideDetails guide={guide} />
-        <form
-          className="mt-4 grid gap-4"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!busy && ready)
-              save.mutate(undefined, {
-                onSuccess: (result) => {
-                  if (!result.gaps.length) onClose();
-                },
-              });
-          }}
-        >
-          <Field label="SecretId">
-            <Input
-              aria-label={`${name} SecretId`}
-              autoComplete="off"
-              autoFocus
-              disabled={busy}
-              type="password"
-              value={secretId}
-              onChange={(event) => {
-                setSecretId(event.target.value);
-                reset();
-              }}
-            />
-          </Field>
-          <Field label="SecretKey">
-            <Input
-              aria-label={`${name} SecretKey`}
-              autoComplete="off"
-              disabled={busy}
-              type="password"
-              value={secretKey}
-              onChange={(event) => {
-                setSecretKey(event.target.value);
-                reset();
-              }}
-            />
-          </Field>
-          {save.data && (
-            <PermissionGaps result={save.data} subject="这个密钥" where="腾讯云访问管理里" />
-          )}
-          {save.error && <ErrorText>{errorMessage(save.error)}</ErrorText>}
-          {remove.error && <ErrorText>{errorMessage(remove.error)}</ErrorText>}
-          <DialogFooter className="mt-0">
-            {saved && (
-              <Button disabled={busy} onClick={() => remove.mutate()} type="button" variant="ghost">
-                移除密钥
-              </Button>
-            )}
-            <Button disabled={busy} onClick={onClose} type="button" variant="secondary">
-              {save.data ? '完成' : '取消'}
+        {!editing && remove.error && <ErrorText>{errorMessage(remove.error)}</ErrorText>}
+        {!editing && (
+          <DialogFooter>
+            <Button disabled={busy} onClick={() => remove.mutate()} type="button" variant="ghost">
+              {remove.isPending ? '正在移除…' : '移除密钥'}
             </Button>
-            <Button disabled={busy || !ready} type="submit" variant="accent">
-              {save.isPending ? '正在验证…' : '验证并保存'}
+            <Button disabled={busy} onClick={onClose} type="button" variant="secondary">
+              关闭
+            </Button>
+            <Button
+              disabled={busy}
+              onClick={() => setReplacing(true)}
+              type="button"
+              variant="accent"
+            >
+              更换密钥
             </Button>
           </DialogFooter>
-        </form>
+        )}
+        {editing && (
+          <form
+            className="mt-4 grid gap-4"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!busy && ready)
+                save.mutate(undefined, {
+                  onSuccess: (result) => {
+                    if (!result.gaps.length) onClose();
+                  },
+                });
+            }}
+          >
+            <Field label="SecretId">
+              <Input
+                aria-label={`${name} SecretId`}
+                autoComplete="off"
+                autoFocus
+                disabled={busy}
+                type="password"
+                value={secretId}
+                onChange={(event) => {
+                  setSecretId(event.target.value);
+                  reset();
+                }}
+              />
+            </Field>
+            <Field label="SecretKey">
+              <Input
+                aria-label={`${name} SecretKey`}
+                autoComplete="off"
+                disabled={busy}
+                type="password"
+                value={secretKey}
+                onChange={(event) => {
+                  setSecretKey(event.target.value);
+                  reset();
+                }}
+              />
+            </Field>
+            {save.data && (
+              <PermissionGaps result={save.data} subject="这个密钥" where="腾讯云访问管理里" />
+            )}
+            {save.error && <ErrorText>没有保存：{errorMessage(save.error)}</ErrorText>}
+            <DialogFooter className="mt-0">
+              <Button
+                disabled={busy}
+                onClick={() => (replacing && !save.data ? setReplacing(false) : onClose())}
+                type="button"
+                variant="secondary"
+              >
+                {save.data ? '完成' : '取消'}
+              </Button>
+              <Button disabled={busy || !ready} type="submit" variant="accent">
+                {save.isPending ? '正在验证…' : '验证并保存'}
+              </Button>
+            </DialogFooter>
+          </form>
+        )}
       </DialogContent>
     </Dialog>
   );
