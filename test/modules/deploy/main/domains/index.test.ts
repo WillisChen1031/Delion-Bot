@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { hostPorts } from '../../../../../src/core/ports';
 import {
+  checkSummary,
   composeDomain,
   noConflicts,
   takesOtherApex,
@@ -242,6 +243,76 @@ describe('bindDomain', () => {
     });
   });
 
+  it('binds a Vercel domain whose main domain is outside the Vercel account and returns the CNAME', async () => {
+    const project = site('vercel', 'prj_1');
+    const outside = (name: string) =>
+      new Response(
+        JSON.stringify({
+          error: { code: 'forbidden', message: `You don't have access to "${name}"` },
+        }),
+        { status: 403 },
+      );
+    const platform = listed(fakePlatform(), { cloudflareZones: [exampleZone] })
+      .on(
+        'GET',
+        `${vercel}/v1/domains/example.test/project-domains?limit=100`,
+        outside('example.test'),
+      )
+      .on(
+        'GET',
+        `${vercel}/v9/projects/prj_1/domains/test1.example.test`,
+        new Response(JSON.stringify({ error: { code: 'not_found', message: 'not found' } }), {
+          status: 404,
+        }),
+      )
+      .on('POST', `${vercel}/v10/projects/prj_1/domains`, {
+        name: 'test1.example.test',
+        apexName: 'example.test',
+        verified: true,
+      })
+      .on('GET', /\/v6\/domains\/test1\.example\.test\/config/, {
+        misconfigured: true,
+        recommendedCNAME: [{ rank: 1, value: 'abc.vercel-dns.test.' }],
+      })
+      .on('GET', `${vercel}/v5/domains/example.test`, outside('example.test'));
+
+    const result = await bindDomain(
+      project.id,
+      { apex: 'example.test', subdomain: 'test1' },
+      signal,
+    );
+
+    expect(result).toMatchObject({
+      state: 'pending',
+      records: [{ type: 'CNAME', name: 'test1.example.test', value: 'abc.vercel-dns.test.' }],
+    });
+    expect(result.check.checked).toContain('Vercel 上已绑定的域名');
+    expect(result.check.conflicts).toEqual([]);
+    expect(findSite(project.id)?.pendingDomain).toBe('test1.example.test');
+    expect(platform.pending()).toEqual([]);
+  });
+
+  it('stops a second Vercel bind of a domain this project already has, outside the account too', async () => {
+    const project = site('vercel', 'prj_1');
+    listed(fakePlatform(), { cloudflareZones: [exampleZone] })
+      .on(
+        'GET',
+        `${vercel}/v1/domains/example.test/project-domains?limit=100`,
+        new Response(JSON.stringify({ error: { code: 'forbidden', message: 'no access' } }), {
+          status: 403,
+        }),
+      )
+      .on('GET', `${vercel}/v9/projects/prj_1/domains/test1.example.test`, {
+        name: 'test1.example.test',
+        apexName: 'example.test',
+        verified: true,
+      });
+
+    await expect(
+      bindDomain(project.id, { apex: 'example.test', subdomain: 'test1' }, signal),
+    ).rejects.toThrow('已经绑在这个网站上了');
+  });
+
   it('adds the domain to the EdgeOne project and returns the records EdgeOne asks for', async () => {
     const pages = site('edgeone', 'pages-1');
     const platform = listed(fakePlatform(), { cloudflareZones: [exampleZone] })
@@ -263,7 +334,7 @@ describe('bindDomain', () => {
               {
                 Type: 'Custom',
                 Domain: 'blog.example.test',
-                Status: 'Verify',
+                Status: 'pending',
                 Cname: 'blog.example.test.eo.dnse1.test',
                 OwnershipVerification: {
                   DnsVerification: { RecordType: 'TXT', Subdomain: '_eo', RecordValue: 'proof-1' },
@@ -293,6 +364,52 @@ describe('bindDomain', () => {
         { type: 'CNAME', name: 'blog.example.test', value: 'blog.example.test.eo.dnse1.test' },
       ],
     });
+  });
+
+  it('says where to find the EdgeOne records when EdgeOne returns none yet, and opens an online one', async () => {
+    await saveCredential(
+      { provider: 'edgeone-china', token: 'fake-edgeone-token', area: 'mainland' },
+      async () => {},
+    );
+    const pages = site('edgeone-china', 'pages-1');
+    const row = (Status: string) => ({
+      Code: 0,
+      Data: {
+        Response: {
+          PagesDomains: [
+            {
+              Type: 'Custom',
+              Domain: 'test1.mine.test',
+              Status,
+              Cname: '',
+              OwnershipVerification: { DnsVerification: null },
+            },
+          ],
+        },
+      },
+    });
+    listed(fakePlatform(), {})
+      .on('POST', /pages-api/, { Code: 0, Data: { Response: { Projects: [], TotalCount: 0 } } })
+      .on('POST', /pages-api/, { Code: 0, Data: { Response: { Domain: 'test1.mine.test' } } })
+      .on('POST', /pages-api/, row('pending'));
+
+    const waiting = await bindDomain(pages.id, { apex: 'mine.test', subdomain: 'test1' }, signal);
+
+    expect(waiting).toMatchObject({ state: 'pending', records: [] });
+    expect(waiting.note).toContain('域名管理');
+    expect(waiting.note).not.toContain('下面的记录');
+    expect(waiting.check.conflicts).toEqual([
+      { blocking: false, message: expect.stringContaining('EdgeOne 的令牌不能列出账号里的域名') },
+    ]);
+    expect(checkSummary(waiting.check)).toMatch(
+      /^没发现冲突（查了.+公共 DNS 解析）。.+EdgeOne 的令牌/,
+    );
+
+    fakePlatform()
+      .on('POST', /pages-api/, row('online'))
+      .on('GET', 'https://test1.mine.test/', '<html>ok</html>');
+    expect((await domainStatus(pages.id, signal))[0]).toMatchObject({ state: 'active' });
+    expect(findSite(pages.id)?.customDomain).toBe('test1.mine.test');
   });
 });
 

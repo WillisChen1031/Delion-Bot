@@ -50,6 +50,9 @@ const request = <T>(
     readVercelError,
   );
 
+const outsideAccount = (error: unknown) =>
+  error instanceof DeployError && (error.failure.status === 403 || error.failure.status === 404);
+
 const projectDomain = (credential: Vercel, ref: string, domain: string, signal: AbortSignal) =>
   request<ProjectDomain>(
     credential,
@@ -112,7 +115,7 @@ async function hostedApex(credential: Vercel, domain: string, signal: AbortSigna
     `/v5/domains/${encodeURIComponent(apex)}`,
     signal,
   ).catch((error: unknown) => {
-    if (error instanceof DeployError && error.failure.status === 404) return null;
+    if (outsideAccount(error)) return null;
     throw error;
   });
   return found?.domain?.serviceType === 'zeit.world' ? apex : null;
@@ -179,9 +182,15 @@ export const vercelDomains: DomainAdapter<Vercel> = {
       signal,
     )
       .then((result) => result.projectDomains ?? [])
-      .catch((error: unknown) => {
-        if (error instanceof DeployError && error.failure.status === 404) return [];
-        throw error;
+      .catch(async (error: unknown) => {
+        if (!outsideAccount(error)) throw error;
+        const own = await projectDomain(credential, site.projectRef, domain, signal).catch(
+          (missing: unknown) => {
+            if (outsideAccount(missing)) return null;
+            throw missing;
+          },
+        );
+        return own ? [{ name: own.name, projectId: site.projectRef }] : [];
       });
     const matching = listed.filter((entry) => entry.name === domain);
     const other = matching.find((entry) => entry.projectId !== site.projectRef);

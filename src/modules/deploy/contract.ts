@@ -223,15 +223,24 @@ const boundDomain = domainBinding.extend({ check: domainCheck });
 
 export type BoundDomain = z.infer<typeof boundDomain>;
 
-export function noConflicts(checked: string[]) {
+function places(checked: string[]) {
   const list = checked.join('、');
-  return `没发现冲突（查了${/^[A-Za-z0-9]/.test(list) ? ' ' : ''}${list}）。`;
+  return `${/^[A-Za-z0-9]/.test(list) ? ' ' : ''}${list}`;
 }
 
+export function noConflicts(checked: string[]) {
+  return `没发现冲突（查了${places(checked)}）。`;
+}
+
+export const checkedPlaces = (checked: string[]) => `查了${places(checked)}。`;
+
 export function checkSummary(check: DomainCheck) {
-  return check.conflicts.length
-    ? check.conflicts.map((conflict) => conflict.message).join('')
+  const blocking = check.conflicts.filter((conflict) => conflict.blocking);
+  const notes = check.conflicts.filter((conflict) => !conflict.blocking);
+  const head = blocking.length
+    ? `${blocking.map((conflict) => conflict.message).join('')}${checkedPlaces(check.checked)}`
     : noConflicts(check.checked);
+  return head + notes.map((conflict) => conflict.message).join('');
 }
 
 export const deployContract = defineContract(

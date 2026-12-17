@@ -128,6 +128,7 @@ describe('site_deploy', () => {
       approve.mockResolvedValueOnce({ approved: false, reason: 'rejected' });
       const declined = await call({ path: '/tmp/site', projectName: 'my-site' });
       expect(declined.isError).toBe(true);
+      expect(declined.content[0]!.text).toContain('declined it on the confirmation card');
       expect(run).toHaveBeenCalledOnce();
     },
   );

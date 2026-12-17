@@ -482,6 +482,52 @@ const referenceComponents = {
 const markdownStyles =
   '[&_[data-streamdown=link]:has(>[data-web-link])]:no-underline [&_p]:my-2 [&_p:first-child]:mt-0 [&_p:last-child]:mb-0 [&_li]:my-1 [&_h1]:mt-4 [&_h1]:mb-2 [&_h1]:text-ui-title-3 [&_h1]:font-semibold [&_h2]:mt-4 [&_h2]:mb-2 [&_h2]:text-ui-headline [&_h3]:mt-3 [&_h3]:mb-1 [&_h3]:text-ui-headline [&_blockquote]:border-l-2 [&_blockquote]:border-line [&_blockquote]:pl-3 [&_blockquote]:text-ink-2 [&_th]:border [&_th]:px-2 [&_th]:py-1 [&_th]:text-left [&_td]:border [&_td]:px-2 [&_td]:py-1 [&_code]:rounded [&_code]:bg-code [&_code]:px-1 [&_code]:py-0.5 [&_:not(pre)>code]:text-ui-callout [&_pre]:my-2 [&_pre]:rounded-control [&_pre]:bg-code [&_pre]:p-3 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_.katex-display]:overflow-x-auto [&_.katex-display]:overflow-y-hidden [&_[data-streamdown=code-block]]:gap-0 [&_[data-streamdown=code-block]]:rounded-card [&_[data-streamdown=code-block]]:border-0 [&_[data-streamdown=code-block]]:bg-code [&_[data-streamdown=code-block]]:p-0 [&_[data-streamdown=code-block-header]]:sticky [&_[data-streamdown=code-block-header]]:top-0 [&_[data-streamdown=code-block-header]]:z-10 [&_[data-streamdown=code-block-header]]:justify-start [&_[data-streamdown=code-block-header]]:rounded-t-card [&_[data-streamdown=code-block-header]]:bg-code [&_[data-streamdown=code-block-header]]:px-2 [&_[data-streamdown=code-block]>div:nth-child(2)]:-mt-8 [&_[data-streamdown=code-block]>div:nth-child(2)]:pr-3 [&_[data-streamdown=code-block]>div:nth-child(2)]:top-0 [&_[data-streamdown=code-block-body]]:rounded-none [&_[data-streamdown=code-block-body]]:border-none [&_[data-streamdown=code-block-body]]:bg-transparent [&_[data-streamdown=code-block-body]]:p-0 [&_[data-streamdown=code-block-body]_pre]:my-0 [&_[data-streamdown=code-block-body]_pre]:rounded-none [&_[data-streamdown=code-block-body]_pre]:rounded-b-card [&_[data-streamdown=code-block-actions]]:opacity-0 [&_[data-streamdown=code-block-actions]]:transition-opacity [&_[data-streamdown=code-block]:focus-within_[data-streamdown=code-block-actions]]:opacity-100 [&_[data-streamdown=code-block]:hover_[data-streamdown=code-block-actions]]:opacity-100 [&_div[data-streamdown=code-block-actions]]:border-0 [&_div[data-streamdown=code-block-actions]]:bg-transparent [&_div[data-streamdown=code-block-actions]]:p-0 [&_div[data-streamdown=code-block-actions]_button[data-streamdown=code-block-copy-button]]:rounded-control [&_div[data-streamdown=code-block-actions]_button[data-streamdown=code-block-copy-button]_svg]:size-3.5 [&_div[data-streamdown=code-block-actions]_button[data-streamdown=code-block-copy-button]:hover]:bg-hover-strong [&_[data-streamdown=unordered-list]]:list-outside [&_[data-streamdown=unordered-list]]:pl-5 [&_[data-streamdown=ordered-list]]:list-outside [&_[data-streamdown=ordered-list]]:pl-5 [&_[data-streamdown=code-block-header]_span:empty::after]:content-["txt"]';
 
+const emphasisMarkers = [
+  ['**', 'strong'],
+  ['~~', 'delete'],
+  ['*', 'emphasis'],
+] as const;
+
+function withoutPositions(node: MarkdownNode): MarkdownNode {
+  const { position: _position, children, ...rest } = node;
+  return { ...rest, ...(children && { children: children.map(withoutPositions) }) };
+}
+
+function closeLinkEmphasis(node: MarkdownNode, inline: (text: string) => MarkdownNode[]): void {
+  const children = node.children ?? [];
+  for (let index = 1; index < children.length; index += 1) {
+    const link = children[index]!;
+    const before = children[index - 1]!;
+    const [label] = link.children ?? [];
+    if (link.type !== 'link' || before.type !== 'text' || link.children?.length !== 1) continue;
+    if (label?.type !== 'text' || !label.value || !link.url?.endsWith(label.value)) continue;
+    const text = label.value;
+    const marker = emphasisMarkers.find(
+      ([mark]) => before.value?.endsWith(mark) && text.indexOf(mark) > 0,
+    );
+    if (!marker) continue;
+    const [mark, type] = marker;
+    const cut = text.indexOf(mark);
+    const rest = text.slice(cut + mark.length);
+    const kept = text.slice(0, cut);
+    before.value = before.value!.slice(0, -mark.length);
+    link.url = link.url.slice(0, link.url.length - text.length) + kept;
+    label.value = kept;
+    children.splice(index, 1, { type, children: [link] }, ...(rest ? inline(rest) : []));
+  }
+  for (const child of children) closeLinkEmphasis(child, inline);
+}
+
+function remarkLinkEmphasis(this: { parse: (text: string) => unknown }) {
+  const inline = (text: string): MarkdownNode[] => {
+    const [paragraph, ...others] = (this.parse(text) as MarkdownNode).children ?? [];
+    if (paragraph?.type !== 'paragraph' || others.length) return [{ type: 'text', value: text }];
+    closeLinkEmphasis(paragraph, inline);
+    return (paragraph.children ?? []).map(withoutPositions);
+  };
+  return (tree: MarkdownNode) => closeLinkEmphasis(tree, inline);
+}
+
 function remarkPlainText(source: string) {
   return (tree: MarkdownNode) => {
     const children: MarkdownNode[] = [];
@@ -528,6 +574,7 @@ export function ChatMarkdown({
   const images = replyImages && reply !== null;
   const remarkPlugins: NonNullable<ComponentProps<typeof Streamdown>['remarkPlugins']> = [];
   if (plainText) remarkPlugins.push([remarkPlainText, children ?? '']);
+  else if (!tokens?.length) remarkPlugins.push(remarkLinkEmphasis);
   if (tokens?.length) remarkPlugins.push([remarkPromptTokens, { source: children ?? '', tokens }]);
   if (images) remarkPlugins.push(() => markReplyImages);
   remarkPlugins.push([

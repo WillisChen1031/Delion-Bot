@@ -7,6 +7,8 @@ description: Publish a static website (a single HTML page or a front-end build o
 
 Publishing puts every uploaded file on a platform where it is meant to be public on the internet. Whether visitors can really open the address depends on the user's platform account, so the tool opens it once without logging in and returns `access`. Delion Bot does not host sites; it uploads to the platform account the user configured in Settings › 网站发布.
 
+`site_deploy`, `site_domain_bind` and `site_delete` show the user a confirmation card. When the user declines one, that attempt is over: say it did not run and wait for the user. Do not call the tool again unless the user asks for it again.
+
 ## 1. Check what exists
 
 Run the `delion` command `site_list`. It returns the websites published from this app and which platforms have credentials.

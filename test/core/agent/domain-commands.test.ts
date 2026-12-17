@@ -289,7 +289,10 @@ it('受限写命令在自动批准模式也询问，并展示命令自己的确�
     execute.mockClear();
     const owner = await session(mode);
     approve.mockResolvedValueOnce({ approved: false, reason: 'rejected' });
-    expect(await owner.command('remove_thing', { id: 'one' })).toMatchObject({ isError: true });
+    expect(await owner.command('remove_thing', { id: 'one' })).toMatchObject({
+      isError: true,
+      content: [{ text: expect.stringContaining('do not call it again unless the user asks') }],
+    });
     expect(execute).not.toHaveBeenCalled();
     expect(json(await owner.command('remove_thing', { id: 'one' }))).toBe('removed one');
     expect(execute).toHaveBeenCalledOnce();

@@ -46,6 +46,26 @@ it('纯文本显示保留 Markdown 标记和换行，普通网址可以打开', 
   );
 });
 
+it('加粗的网址后面紧跟中文标点时，仍按加粗链接显示', async () => {
+  const text =
+    '网址：**https://delion-check.ruoqin.vip**。\n\n- 已生效：**https://a.example.org/x**（可以访问），*https://b.example.org*，~~https://c.example.org~~。';
+  await act(async () => root.render(<ChatMarkdown>{text}</ChatMarkdown>));
+
+  expect(host.textContent).not.toMatch(/[*~]/);
+  expect(
+    [...host.querySelectorAll('[data-streamdown=link]')].map((link) => [
+      link.parentElement?.getAttribute('data-streamdown') ?? link.parentElement?.tagName,
+      link.textContent,
+    ]),
+  ).toEqual([
+    ['strong', 'https://delion-check.ruoqin.vip'],
+    ['strong', 'https://a.example.org/x'],
+    ['EM', 'https://b.example.org'],
+    ['DEL', 'https://c.example.org'],
+  ]);
+  expect(host.textContent).toContain('（可以访问），');
+});
+
 it('static 模式保留未闭合尖括号之后的正文', async () => {
   await act(async () => {
     root.render(<ChatMarkdown>{'n<m 后面的内容'}</ChatMarkdown>);

@@ -16,31 +16,30 @@ interface PagesDomain {
 
 function binding(row: PagesDomain & { Domain: string }): PlatformBinding {
   const proof = row.OwnershipVerification?.DnsVerification;
-  const ready = row.Status === 'Pass';
-  const failed = row.Status === 'Fail';
+  const ready = row.Status?.toLowerCase() === 'online';
+  const records = ready
+    ? []
+    : [
+        ...(proof?.RecordValue
+          ? [
+              {
+                type: proof.RecordType ?? 'TXT',
+                name: proof.Subdomain ?? row.Domain,
+                value: proof.RecordValue,
+              },
+            ]
+          : []),
+        ...(row.Cname ? [{ type: 'CNAME', name: row.Domain, value: row.Cname }] : []),
+      ];
   return {
     domain: row.Domain,
     ready,
-    failed,
-    records: ready
-      ? []
-      : [
-          ...(proof?.RecordValue
-            ? [
-                {
-                  type: proof.RecordType ?? 'TXT',
-                  name: proof.Subdomain ?? row.Domain,
-                  value: proof.RecordValue,
-                },
-              ]
-            : []),
-          ...(row.Cname ? [{ type: 'CNAME', name: row.Domain, value: row.Cname }] : []),
-        ],
+    records,
     note: ready
       ? 'EdgeOne 显示这个域名已生效。'
-      : failed
-        ? 'EdgeOne 显示这个域名验证失败。请核对下面的记录，或到控制台项目的「域名管理」里查看原因。'
-        : '请在域名的 DNS 服务商添加下面的记录，主机记录按平台给出的填写。生效后 EdgeOne 会自动验证；长时间没有通过时，到控制台项目的「域名管理」里点验证。',
+      : records.length
+        ? '请在域名的 DNS 服务商添加下面的记录，主机记录按平台给出的填写。生效后 EdgeOne 会自动验证；长时间没有通过时，到控制台项目的「域名管理」里点验证。'
+        : 'EdgeOne 还没返回要添加的记录。到 EdgeOne 控制台这个 Pages 项目的「域名管理」里看它要的 CNAME（域名的 DNS 也在 EdgeOne 时，可能已经自动添加），或者过一两分钟再查一次状态。',
   };
 }
 

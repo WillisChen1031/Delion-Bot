@@ -217,11 +217,16 @@ async function listChoices(site: DeployedSite, signal: AbortSignal) {
 
 const listings = new Map<string, { at: number; choices: DomainChoice[] }>();
 
+const edgeoneSite = (site: DeployedSite) =>
+  site.provider === 'edgeone' || site.provider === 'edgeone-china';
+
 export function dnsPlan(site: DeployedSite, apex: string) {
   const entry = listings.get(site.id);
   if (!entry || Date.now() - entry.at > 30 * 60_000 || site.provider === 'cloudflare') return null;
   const platform = providerNames[site.provider];
   const picked = entry.choices.find((item) => item.domain === apex);
+  if (!picked && edgeoneSite(site))
+    return `${apex} 是手动填的主域名。EdgeOne 的令牌不能列出账号里的域名：绑定后按 EdgeOne 给出的记录添加解析；它的 DNS 也在 EdgeOne 时，到 EdgeOne 控制台的 DNS 记录里添加。`;
   if (!picked)
     return `${apex} 是手动填的主域名，没在你已配置的平台账号里查到：绑定后需要你到它的 DNS 服务商添加 ${platform} 给出的记录。`;
   if (picked.binding === 'auto')
@@ -362,7 +367,9 @@ export async function checkDomain(
   if (!listed)
     conflicts.push({
       blocking: false,
-      message: `${target.apex} 没在你已配置的平台账号里查到，是手动填的主域名。`,
+      message: edgeoneSite(site)
+        ? `${target.apex} 是手动填的主域名：EdgeOne 的令牌不能列出账号里的域名，所以这里查不到它的 DNS 在不在 EdgeOne。`
+        : `${target.apex} 没在你已配置的平台账号里查到，是手动填的主域名。`,
     });
   const check = { domain, conflicts, checked };
   checks.set(`${site.id}:${domain}`, { at: Date.now(), check });

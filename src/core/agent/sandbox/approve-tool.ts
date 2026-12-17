@@ -7,13 +7,16 @@ import {
 } from '../../ports';
 import type { GateDecision } from './permission-gates';
 
-export const deniedMessage = (message: string, approval: ApprovalDenial) => {
+export const declinedByUser =
+  ' The user declined it on the confirmation card, so this attempt is over. Tell the user it did not run, and do not call it again unless the user asks for it again.';
+
+export const deniedMessage = (message: string, approval: ApprovalDenial, declined = '') => {
   const reason =
     approval.reason === 'cancelled'
       ? ' The approval was cancelled.'
       : approval.reason === 'unavailable'
         ? ' No approval channel is available.'
-        : '';
+        : declined;
   return `${message}.${reason}${approval.note ? ` User note: ${approval.note}` : ''}`;
 };
 
@@ -39,6 +42,7 @@ export function confirmTool(
   tool: ToolDefinition,
   session: string,
   describe: (input: unknown) => ToolConfirmation,
+  declined = '',
 ): ToolDefinition {
   return {
     ...tool,
@@ -53,7 +57,7 @@ export function confirmTool(
         ...describe(args),
         signal: cancellation,
       });
-      if (!approval.approved) return denied('The operation did not run', approval);
+      if (!approval.approved) return denied('The operation did not run', approval, declined);
       if (cancellation.aborted)
         return denied('The operation did not run', { approved: false, reason: 'cancelled' });
       return tool.execute(id, args, cancellation, onUpdate, context);
@@ -83,8 +87,8 @@ export function gatedTools(
   return [decision === 'ask' ? approveTool(...args) : args[0]];
 }
 
-const denied = (message: string, approval: ApprovalDenial) => ({
-  content: [{ type: 'text' as const, text: deniedMessage(message, approval) }],
+const denied = (message: string, approval: ApprovalDenial, declined = '') => ({
+  content: [{ type: 'text' as const, text: deniedMessage(message, approval, declined) }],
   details: { errorCode: approvalErrorCode(approval) },
   isError: true,
 });

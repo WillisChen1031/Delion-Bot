@@ -41,6 +41,7 @@ import {
   approveNonPublicRead,
   approveTool,
   confirmTool,
+  declinedByUser,
   deniedMessage,
   gatedTools,
 } from './sandbox/approve-tool';
@@ -454,7 +455,7 @@ function siteDeployTools(
           if (!approval.approved)
             return result({
               ok: false,
-              message: deniedMessage('Site deploy not approved', approval),
+              message: deniedMessage('Site deploy not approved', approval, declinedByUser),
             });
           cancellation.throwIfAborted();
         }
@@ -495,7 +496,12 @@ function domainTool(session: string, mode: ExecutionMode): ToolDefinition {
     return { keys: [`delion:${command}`], label: `运行 Delion 操作 ${command}` };
   });
   const confirmed = (confirmation: NonNullable<Command['confirmation']>) =>
-    confirmTool(tool, session, (input) => confirmation((input as { input?: object }).input ?? {}));
+    confirmTool(
+      tool,
+      session,
+      (input) => confirmation((input as { input?: object }).input ?? {}),
+      declinedByUser,
+    );
   return {
     ...tool,
     async execute(id, input: { command: string; input?: object }, signal, onUpdate, context) {

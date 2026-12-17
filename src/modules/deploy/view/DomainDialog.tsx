@@ -19,6 +19,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { StatusPill } from '../../../ui/StatusPill';
 import { showToast } from '../../../ui/Toast';
 import {
+  checkedPlaces,
   checkSummary,
   composeDomain,
   domainName,
@@ -70,10 +71,12 @@ function Bound({ binding }: { binding: DomainBinding }) {
 }
 
 function Conflicts({ check }: { check: DomainCheck }) {
-  if (!check.conflicts.length)
-    return <p className="text-ui-subhead text-ink-2">{noConflicts(check.checked)}</p>;
+  const blocking = check.conflicts.some((conflict) => conflict.blocking);
   return (
     <ul className="grid gap-1">
+      <li className="text-ui-subhead text-ink-2">
+        {blocking ? checkedPlaces(check.checked) : noConflicts(check.checked)}
+      </li>
       {check.conflicts.map((conflict) => (
         <li
           className={
