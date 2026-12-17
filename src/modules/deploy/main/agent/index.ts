@@ -65,13 +65,13 @@ export const deployDomain = {
     ),
     site_domain_options: tool(
       'read',
-      'Look up custom domains for a registered website: domains already bound and their state, the main domains (apex) found in the user’s configured platform accounts with how each would be bound, and the platform’s rules. Run this first, list the usable main domains, and ask the user which one and what subdomain to put in front of it (@ means the main domain itself). Never suggest or pick a full hostname yourself.',
+      'Look up custom domains for a registered website: domains already bound and their state, the main domains (apex) found in the user’s configured platform accounts with how each would be bound, and the platform’s rules. Run this first, list the usable main domains, and ask the user which one and what subdomain to put in front of it (@ means the main domain itself). On Netlify, Vercel and EdgeOne, also say the user can name another main domain that is not listed; on Cloudflare only a listed one works. Never suggest or pick a full hostname yourself.',
       z.object({ siteId: z.uuid() }),
       ({ siteId }) => onPlatform(siteId, 'domains', (signal) => domainOptions(siteId, signal)),
     ),
     site_domain_check: tool(
       'read',
-      'Check a custom domain for conflicts before binding it: whether the exact hostname already has DNS records, is bound to another site or project on the platform, or is used by another site in this app. apex must be one of the main domains site_domain_options found; subdomain is what the user typed, or @ for the main domain itself. Run it before every site_domain_bind. If any conflict has blocking true, tell the user and do not call site_domain_bind.',
+      'Check a custom domain for conflicts before binding it: whether the exact hostname already has DNS records, is bound to another site or project on the platform, or is used by another site in this app. apex must be one of the main domains site_domain_options found, or on Netlify, Vercel and EdgeOne another main domain the user named; subdomain is what the user typed, or @ for the main domain itself. Run it before every site_domain_bind. If any conflict has blocking true, tell the user and do not call site_domain_bind.',
       domainTarget.extend({ siteId: z.uuid() }),
       ({ siteId, ...target }) =>
         onPlatform(siteId, 'check', (signal) => checkDomain(siteId, target, signal)),

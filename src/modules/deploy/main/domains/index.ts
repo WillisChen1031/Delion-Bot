@@ -3,6 +3,7 @@ import {
   composeDomain,
   domainName,
   providerNames,
+  takesOtherApex,
   type DeployedSite,
   type DomainBinding,
   type DomainCheck,
@@ -194,7 +195,7 @@ async function resolveTarget(siteId: string, target: DomainTarget, signal: Abort
   const usable = choices.filter((item) => item.binding !== 'unsupported');
   const picked = choices.find((item) => item.domain === target.apex);
   if (picked?.binding === 'unsupported') throw localFailure('check', picked.note, site.provider);
-  if (usable.length && !picked)
+  if (usable.length && !picked && !takesOtherApex(site.provider))
     throw localFailure(
       'check',
       `主域名要从账号里查到的域名里选：${usable.map((item) => item.domain).join('、')}。`,

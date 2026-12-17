@@ -25,6 +25,7 @@ import {
   noConflicts,
   providerNames,
   subdomainName,
+  takesOtherApex,
   type DeployedSite,
   type DomainBinding,
   type DomainCheck,
@@ -87,6 +88,8 @@ function Conflicts({ check }: { check: DomainCheck }) {
   );
 }
 
+const otherApex = 'other';
+
 export function DomainDialog({ site, onClose }: { site: DeployedSite; onClose: () => void }) {
   const platform = providerNames[site.provider];
   const [picked, setPicked] = useState('');
@@ -121,9 +124,13 @@ export function DomainDialog({ site, onClose }: { site: DeployedSite; onClose: (
   });
   const data = options.data;
   const usable = data?.choices.filter((choice) => choice.binding !== 'unsupported') ?? [];
-  const apex = usable.some((choice) => choice.domain === picked)
-    ? picked
-    : (usable[0]?.domain ?? typedApex.trim().toLowerCase());
+  const allowOther = takesOtherApex(site.provider);
+  const typing = !usable.length || (allowOther && picked === otherApex);
+  const apex = typing
+    ? typedApex.trim().toLowerCase()
+    : usable.some((choice) => choice.domain === picked)
+      ? picked
+      : (usable[0]?.domain ?? '');
   const apexValid = domainName.safeParse(apex).success;
   const sub = subdomainName.safeParse(subdomain);
   const target = apexValid && sub.success ? { apex, subdomain: sub.data } : null;
@@ -188,7 +195,7 @@ export function DomainDialog({ site, onClose }: { site: DeployedSite; onClose: (
                   </p>
                 ))}
               </section>
-              {usable.length > 1 && (
+              {(usable.length > 1 || (usable.length > 0 && allowOther)) && (
                 <Field label="主域名">
                   <Select
                     disabled={busy}
@@ -196,7 +203,7 @@ export function DomainDialog({ site, onClose }: { site: DeployedSite; onClose: (
                       setPicked(next);
                       reset();
                     }}
-                    value={apex}
+                    value={typing ? otherApex : apex}
                   >
                     <SelectTrigger aria-label="主域名" className="w-full">
                       <SelectValue />
@@ -207,17 +214,23 @@ export function DomainDialog({ site, onClose }: { site: DeployedSite; onClose: (
                           {choice.domain}
                         </SelectItem>
                       ))}
+                      {allowOther && <SelectItem value={otherApex}>其他主域名</SelectItem>}
                     </SelectContent>
                   </Select>
                 </Field>
               )}
-              {!usable.length && (
+              {typing && (
                 <Field
                   error={typedApex && !apexValid ? '主域名格式不对，例如 example.com。' : undefined}
-                  hint="没在平台账号里查到能用的域名，填你自己的主域名。"
-                  label="主域名"
+                  hint={
+                    usable.length
+                      ? '填不在上面列表里的主域名，例如 example.com。DNS 不在这个平台时，绑定后要到管理 DNS 的地方加平台给出的记录。'
+                      : '没在平台账号里查到能用的域名，填你自己的主域名。'
+                  }
+                  label={usable.length ? '其他主域名' : '主域名'}
                 >
                   <Input
+                    aria-label={usable.length ? '其他主域名' : '主域名'}
                     autoComplete="off"
                     disabled={busy}
                     placeholder="example.com"

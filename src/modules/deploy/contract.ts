@@ -166,6 +166,10 @@ export const domainTarget = z.object({ apex: domainName, subdomain: subdomainNam
 
 export type DomainTarget = z.infer<typeof domainTarget>;
 
+export function takesOtherApex(provider: SiteProvider) {
+  return provider !== 'cloudflare';
+}
+
 export function composeDomain({ apex, subdomain }: DomainTarget) {
   if (subdomain === '@' || subdomain === apex) return apex;
   const label = subdomain.endsWith(`.${apex}`) ? subdomain.slice(0, -apex.length - 1) : subdomain;

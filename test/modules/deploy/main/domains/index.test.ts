@@ -3,6 +3,7 @@ import { hostPorts } from '../../../../../src/core/ports';
 import {
   composeDomain,
   noConflicts,
+  takesOtherApex,
   type SiteProvider,
 } from '../../../../../src/modules/deploy/contract';
 import {
@@ -294,6 +295,36 @@ describe('bindDomain', () => {
 });
 
 describe('checkDomain', () => {
+  it('takes another main domain on Netlify, Vercel and EdgeOne and still checks it', async () => {
+    const netlifySite = site('netlify', 'site-1');
+    answers({ 'www.mine.test': [{ type: 'A', value: '198.51.100.4' }] });
+    const sites = `${netlify}/sites?filter=all&per_page=100&page=1`;
+    listed(fakePlatform(), { cloudflareZones: [exampleZone] }).on('GET', sites, []);
+    const typed = await checkDomain(
+      netlifySite.id,
+      { apex: 'mine.test', subdomain: 'blog' },
+      signal,
+    );
+    listed(fakePlatform(), { cloudflareZones: [exampleZone] }).on('GET', sites, []);
+    const taken = await checkDomain(
+      netlifySite.id,
+      { apex: 'mine.test', subdomain: 'www' },
+      signal,
+    );
+
+    expect(typed.domain).toBe('blog.mine.test');
+    expect(typed.conflicts).toEqual([
+      { blocking: false, message: expect.stringContaining('手动填的主域名') },
+    ]);
+    expect(taken.conflicts.some((conflict) => conflict.blocking)).toBe(true);
+    expect(takesOtherApex('cloudflare')).toBe(false);
+    expect(
+      ['netlify', 'vercel', 'edgeone', 'edgeone-china'].every((provider) =>
+        takesOtherApex(provider as SiteProvider),
+      ),
+    ).toBe(true);
+  });
+
   it('blocks a name that is in DNS, bound to another Worker or used by another site, and binds nothing', async () => {
     const worker = site('cloudflare', 'my-site');
     site('netlify', 'site-9', 'blog.example.test');
