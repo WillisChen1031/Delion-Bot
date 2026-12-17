@@ -282,7 +282,14 @@ function SiteRow({
                       : '，生效后网址改用它'}
                 </span>
               ))}
-              {!site.customDomain && waiting.length > 1 && <span>先生效的那个会成为网址。</span>}
+              {site.customDomain ? (
+                <span>
+                  网址仍是 {site.customDomain}，{waiting.length > 1 ? '这些域名' : '这个域名'}
+                  生效后也能打开网站。
+                </span>
+              ) : (
+                waiting.length > 1 && <span>先生效的那个会成为网址。</span>
+              )}
             </dd>
           </>
         ) : (
