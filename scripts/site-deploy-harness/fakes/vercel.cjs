@@ -78,6 +78,8 @@ async function domainRoutes(request, url, method, path) {
   let match = /^\/v1\/domains\/([^/]+)\/project-domains$/.exec(path);
   if (method === 'GET' && match) {
     const apex = decodeURIComponent(match[1]);
+    if (!accountDomains.some((entry) => entry.name === apex))
+      return error(403, 'forbidden', `You don't have access to "${apex}"`);
     return json(200, {
       projectDomains: [...projects.values()]
         .flatMap(projectDomains)
@@ -90,7 +92,7 @@ async function domainRoutes(request, url, method, path) {
     const entry = accountDomains.find((item) => item.name === decodeURIComponent(match[1]));
     return entry
       ? json(200, { domain: { ...entry, verified: true } })
-      : error(404, 'not_found', 'Domain not found');
+      : error(403, 'forbidden', `You don't have access to "${decodeURIComponent(match[1])}"`);
   }
   match = /^\/v6\/domains\/([^/]+)\/config$/.exec(path);
   if (match && method === 'GET') {

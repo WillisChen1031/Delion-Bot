@@ -37,7 +37,7 @@ function makeProject(site, name, area) {
     Channel: 'Custom',
     PresetDomain: `${name}-${hex(4)}.${site === 'global' ? 'edgeone.app' : 'edgeone.cool'}`,
     CustomDomains: name.endsWith('-test')
-      ? [{ Domain: `${name}.example.com`, Status: 'Pass' }]
+      ? [{ Domain: `${name}.example.com`, Status: 'online' }]
       : [],
     IsTld: 0,
     Area: area,
@@ -110,7 +110,7 @@ function pagesDomains(project) {
     return {
       Type: 'Custom',
       Domain: entry.Domain,
-      Status: live ? 'Pass' : 'Verify',
+      Status: live ? 'online' : 'pending',
       Cname: `${entry.Domain}.eo.dnse5.com`,
       OwnershipVerification: live
         ? null
@@ -123,7 +123,7 @@ function pagesDomains(project) {
           },
     };
   });
-  return [{ Type: 'Preset', Domain: project.PresetDomain, Status: 'Pass' }, ...custom];
+  return [{ Type: 'Preset', Domain: project.PresetDomain, Status: 'online' }, ...custom];
 }
 function filterProjects(store, filters) {
   let list = [...store.projects.values()];
