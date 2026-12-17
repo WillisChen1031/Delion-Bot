@@ -4,9 +4,10 @@ const cloudflare = require('./cloudflare.cjs');
 const netlify = require('./netlify.cjs');
 const vercel = require('./vercel.cjs');
 const edgeone = require('./edgeone.cjs');
+const teo = require('./teo.cjs');
 const sites = require('./sites.cjs');
 const dns = require('./dns.cjs');
-const platforms = { cloudflare, netlify, vercel, edgeone, sites };
+const platforms = { cloudflare, netlify, vercel, edgeone, teo, sites };
 const platformDomains = [
   'netlify.com',
   'netlify.app',

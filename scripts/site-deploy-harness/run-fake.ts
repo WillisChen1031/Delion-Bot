@@ -569,6 +569,172 @@ async function credentialCases() {
   await permissionGapCases();
 }
 
+const keyRow = '[data-setting-id="sites-credential-edgeone-china"]';
+const keyLabel = (field: 'SecretId' | 'SecretKey') => `${names['edgeone-china']} ${field}`;
+const fakeKey = { secretId: 'AKIDharnessFAKEkey01', secretKey: 'harness-fake-secret-01' };
+
+async function keyDialogText() {
+  return app.evaluate<string>(`
+    const dialog = [...document.querySelectorAll('[role=dialog]')].reverse().find((el) => el.innerText.includes('自动申请证书'));
+    return dialog ? dialog.innerText : '';`);
+}
+
+async function keyFields() {
+  return app.evaluate<{ id: string; key: string; count: number }>(`
+    const id = document.querySelector('[aria-label=${JSON.stringify(keyLabel('SecretId'))}]');
+    const key = document.querySelector('[aria-label=${JSON.stringify(keyLabel('SecretKey'))}]');
+    return { id: id?.value ?? '', key: key?.value ?? '', count: [id, key].filter(Boolean).length };`);
+}
+
+async function bodyHas(text: string, timeout = 5000) {
+  return until(
+    () => app.evaluate<boolean>(`return document.body.innerText.includes(${JSON.stringify(text)})`),
+    timeout,
+  );
+}
+
+async function keyStatus() {
+  const status = await app.invoke<{ certificateKey: Record<string, boolean> }>(
+    'deploy:credentials',
+  );
+  return status.certificateKey['edgeone-china'] === true;
+}
+
+const keyRowText = () =>
+  app.evaluate<string>(`return document.querySelector('${keyRow}')?.innerText ?? ''`);
+
+async function certificateKeyCases() {
+  await openSettings();
+  await clearToasts();
+  await clickButtonIn(keyRow, '自动申请证书');
+  await until(async () => (await keyFields()).count === 2, 5000);
+  await fill(keyLabel('SecretId'), fakeKey.secretId);
+  await fill(keyLabel('SecretKey'), fakeKey.secretKey);
+  await app.key('Escape');
+  await sleep(400);
+  await app.clickAt(6, 6);
+  await sleep(500);
+  const kept = await keyFields();
+  check(
+    'K1',
+    '证书',
+    '填了腾讯云 API 密钥后按 Esc 或点弹窗外面，弹窗不关、填的内容还在',
+    kept.id === fakeKey.secretId && kept.key === fakeKey.secretKey,
+    `SecretId ${kept.id === fakeKey.secretId ? '还在' : '没了'}；SecretKey ${kept.key === fakeKey.secretKey ? '还在' : '没了'}`,
+    [await shot('key-keep-open')],
+  );
+  const before = platformLines().length;
+  await clickButtonIn('[role=dialog]', '验证并保存');
+  const closed = await until(async () => !(await keyDialogText()), 20_000);
+  const toast = await bodyHas('已保存腾讯云 API 密钥');
+  const calls = platformLines()
+    .slice(before)
+    .filter((entry) => entry.platform === 'teo');
+  const saved = await keyStatus();
+  const row = await keyRowText();
+  await clearToasts();
+  const savedShot = await shot('key-saved');
+  const layout = await app.evaluate<{ part: string; lines: number }[]>(`
+    const row = document.querySelector('${keyRow}');
+    const title = row && [...row.querySelectorAll('span')].find((el) => el.innerText.includes('证书密钥已保存') && el.innerText.includes('${names['edgeone-china']}'));
+    const parts = title ? [...title.children] : [];
+    const buttons = row ? [...row.querySelectorAll('button')] : [];
+    return [...parts, ...buttons].map((el) => {
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      const tops = new Set();
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (!node.textContent.trim()) continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        for (const rect of range.getClientRects()) if (rect.width > 0) tops.add(Math.round(rect.top / 4));
+      }
+      return { part: el.innerText.trim(), lines: tops.size };
+    });`);
+  check(
+    'K2',
+    '证书',
+    '「验证并保存」只调只读接口校验密钥，存上后弹窗关闭、提示已保存，这一行写「证书密钥已保存」',
+    Boolean(closed) &&
+      Boolean(toast) &&
+      saved &&
+      row.includes('证书密钥已保存') &&
+      calls.some((entry) => entry.action === 'DescribeZones') &&
+      writes(calls).length === 0,
+    `弹窗${closed ? '已关' : '没关'}；提示${toast ? '有' : '没有'}；凭据 ${saved ? '有密钥' : '没有密钥'}；请求 ${callList(calls) || '无'}；${brief(row, 160)}`,
+    [savedShot],
+  );
+  check(
+    'K6',
+    '证书',
+    '密钥存上后，EdgeOne 中国站这一行的标题、每个标签和按钮都不从字中间断开（放不下就整个挪到下一行）',
+    layout.length >= 6 && layout.every((entry) => entry.lines === 1),
+    layout.map((entry) => `${entry.part} ${entry.lines} 行`).join('；') || '没找到这一行',
+    [savedShot],
+  );
+  await clickButtonIn(keyRow, '证书密钥');
+  const shown = await until(async () => {
+    const text = await keyDialogText();
+    return text.includes('已保存腾讯云 API 密钥') ? text : null;
+  }, 5000);
+  const hidden = await keyFields();
+  check(
+    'K3',
+    '证书',
+    '再打开弹窗：写明已保存（不显示内容），有「更换密钥」「移除密钥」，没有空白的输入框',
+    Boolean(shown?.includes('为了安全不显示内容')) &&
+      Boolean(shown?.includes('更换密钥')) &&
+      Boolean(shown?.includes('移除密钥')) &&
+      hidden.count === 0 &&
+      !shown?.includes(fakeKey.secretId),
+    brief(shown ?? '弹窗没有写已保存', 240),
+    [await shot('key-saved-dialog')],
+  );
+  const badBefore = platformLines().length;
+  await clickButtonIn('[role=dialog]', '更换密钥');
+  await until(async () => (await keyFields()).count === 2, 5000);
+  await fill(keyLabel('SecretId'), 'AKIDharness-bad-02');
+  await fill(keyLabel('SecretKey'), 'harness-fake-secret-02');
+  await clickButtonIn('[role=dialog]', '验证并保存');
+  const refused = await until(async () => {
+    const text = await keyDialogText();
+    return text.includes('没有保存：') && !text.includes('正在验证') ? text : null;
+  }, 20_000);
+  const stillSaved = await keyStatus();
+  const badCalls = platformLines()
+    .slice(badBefore)
+    .filter((entry) => entry.platform === 'teo');
+  check(
+    'K4',
+    '证书',
+    '更换成腾讯云不认的密钥：弹窗不关，写「没有保存：」和原因，原来的密钥还在',
+    Boolean(refused?.includes('腾讯云不认这个 API 密钥')) &&
+      stillSaved &&
+      writes(badCalls).length === 0,
+    `${brief(refused ?? (await keyDialogText()) ?? '弹窗没了', 240)}；凭据 ${stillSaved ? '仍有密钥' : '密钥没了'}`,
+    [await shot('key-refused')],
+  );
+  await clickButtonIn('[role=dialog]', '取消');
+  await until(async () => (await keyFields()).count === 0, 5000);
+  await clickButtonIn('[role=dialog]', '移除密钥');
+  const removedClosed = await until(async () => !(await keyDialogText()), 10_000);
+  const removedToast = await bodyHas('已移除腾讯云 API 密钥');
+  const removed = !(await keyStatus());
+  const rowAfter = await keyRowText();
+  check(
+    'K5',
+    '证书',
+    '「移除密钥」后弹窗关闭、提示已移除，这一行回到「自动申请证书」',
+    Boolean(removedClosed) &&
+      Boolean(removedToast) &&
+      removed &&
+      rowAfter.includes('自动申请证书') &&
+      !rowAfter.includes('证书密钥已保存'),
+    `弹窗${removedClosed ? '已关' : '没关'}；提示${removedToast ? '有' : '没有'}；凭据 ${removed ? '没有密钥' : '仍有密钥'}；${brief(rowAfter, 160)}`,
+    [await shot('key-removed')],
+  );
+  await clearToasts();
+}
+
 async function setDefault(provider: string | null) {
   await openSettings();
   await app.click('默认发布平台', true);
@@ -1679,13 +1845,14 @@ async function domainPageCases() {
   check(
     'N13',
     '域名',
-    '绑定后还在等待解析的域名：「网站」页这一行显示它和「等待解析」，网址仍是已生效的域名',
+    '绑定后还在等待解析的域名：「网站」页这一行显示它和「等待解析」，写明网址仍是已生效的域名',
     waiting?.state === 'pending' &&
       Boolean(
         registered?.pendingDomains.some((entry) => entry.domain === 'shop.mine.harness.test'),
       ) &&
       registered?.customDomain === 'www.vc.harness.test' &&
       Boolean(pendingRow?.includes('等待解析')) &&
+      Boolean(pendingRow?.includes('网址仍是 www.vc.harness.test')) &&
       Boolean(pendingRow && /网址\nwww\.vc\.harness\.test/.test(pendingRow)),
     `状态 ${waiting?.state ?? '没有绑定'}; 登记 ${registered?.customDomain ?? '无'} / ${registered?.pendingDomains.map((entry) => entry.domain).join('、') || '无'}; ${brief(pendingRow ?? (await rowText(target.name)), 240)}`,
     [await shot('domains-row-pending')],
@@ -1990,6 +2157,7 @@ async function main() {
   }
   const groups: [string, () => Promise<void>][] = [
     ['A', credentialCases],
+    ['K', certificateKeyCases],
     ['H', skillCases],
     ['B', permissionCases],
     ['C', directoryCases],

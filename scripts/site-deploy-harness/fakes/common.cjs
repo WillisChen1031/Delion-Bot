@@ -52,13 +52,15 @@ async function readJson(request) {
 function wrap(platform, dispatch) {
   return async function handle(request, url, log) {
     const action =
-      platform === 'edgeone' && request.method === 'POST'
-        ? await request
-            .clone()
-            .json()
-            .then((body) => body?.Action)
-            .catch(() => void 0)
-        : void 0;
+      platform === 'teo'
+        ? (request.headers.get('x-tc-action') ?? void 0)
+        : platform === 'edgeone' && request.method === 'POST'
+          ? await request
+              .clone()
+              .json()
+              .then((body) => body?.Action)
+              .catch(() => void 0)
+          : void 0;
     const entry = {
       platform,
       method: request.method,
