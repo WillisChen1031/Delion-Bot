@@ -1571,6 +1571,31 @@ async function domainPageCases() {
     `${brief(blocked?.slice(-250) ?? '没有冲突提示', 200)}; 平台 ${callList(blockedCalls)}`,
     [await shot('domains-dialog-conflict')],
   );
+  await chooseApex('其他主域名');
+  await fill('其他主域名', 'mine.harness.test');
+  await fill('子域名', 'www');
+  const typedPreview = (await pageText(3000)).includes('要绑定的域名：www.mine.harness.test');
+  const typedBefore = platformLines().length;
+  await clickButtonIn('[role=dialog]', '绑定');
+  const typedConfirm = await until(
+    async () => ((await app.find('绑定自定义域名')).length ? pageText(4000) : null),
+    20_000,
+  );
+  const typedShot = await shot('domains-dialog-other');
+  if (typedConfirm) await clickButtonIn('[role=alertdialog]', '取消');
+  await sleep(600);
+  const typedCalls = platformLines().slice(typedBefore);
+  check(
+    'N11',
+    '域名',
+    'Vercel 的主域名下拉框最后有「其他主域名」：自己填主域名后照样查冲突，确认框写明是手动填的；取消后不发绑定请求',
+    typedPreview &&
+      Boolean(typedConfirm?.includes('www.mine.harness.test')) &&
+      Boolean(typedConfirm?.includes('手动填的主域名')) &&
+      writes(typedCalls).length === 0,
+    `预览 ${typedPreview}; ${brief(typedConfirm?.slice(-250) ?? '没有确认', 200)}; 平台写请求 ${writes(typedCalls).length}`,
+    [typedShot],
+  );
   await chooseApex('vc.harness.test');
   await fill('子域名', '@');
   const apexPreview = (await pageText(3000)).includes('要绑定的域名：vc.harness.test');
