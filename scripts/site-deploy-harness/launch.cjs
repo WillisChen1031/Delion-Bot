@@ -1,5 +1,6 @@
 const { app, protocol, net, safeStorage } = require('electron');
 const { appendFileSync, mkdirSync, realpathSync, writeFileSync } = require('node:fs');
+const http = require('node:http');
 const { dirname, join, resolve } = require('node:path');
 
 const mode = process.env.HARNESS_MODE === 'live' ? 'live' : 'fake';
@@ -42,8 +43,44 @@ if (mode === 'fake') {
   console.log(`Fake platforms on, log: ${platformLog}`);
   const log = (entry) =>
     appendFileSync(platformLog, `${JSON.stringify({ at: new Date().toISOString(), ...entry })}\n`);
-  void app.whenReady().then(() => {
+  const browserAdded = /^(sec-|origin$|referer$)/;
+  void app.whenReady().then(async () => {
+    const echo = http.createServer((incoming, outgoing) => {
+      incoming.resume();
+      incoming.on('end', () => outgoing.end('ok'));
+    });
+    await new Promise((done) => echo.listen(0, '127.0.0.1', done));
+    const probe = `http://127.0.0.1:${echo.address().port}/`;
+    const refusal = async (request) => {
+      const fromPage = request.headers.has('sec-fetch-mode');
+      const headers = [...request.headers].filter(
+        ([name]) => !fromPage || !browserAdded.test(name),
+      );
+      try {
+        await (await net.fetch(probe, { headers, bypassCustomProtocolHandlers: true })).text();
+        return null;
+      } catch (error) {
+        return error instanceof Error ? error.message : String(error);
+      }
+    };
     protocol.handle('https', async (request) => {
+      const url = new URL(request.url);
+      if (fakes.covers(url.hostname)) {
+        const refused = await refusal(request);
+        if (refused) {
+          log({
+            platform: 'refused',
+            host: url.hostname,
+            method: request.method,
+            path: url.pathname,
+            action: request.headers.get('x-tc-action') ?? undefined,
+            status: 'refused',
+            reason: refused,
+            headers: [...request.headers.keys()],
+          });
+          throw new Error(refused);
+        }
+      }
       const routed = await fakes.route(request, (entry) =>
         log({ ...entry, authorization: request.headers.has('authorization') ? 'sent' : 'none' }),
       );

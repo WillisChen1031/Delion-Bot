@@ -29,6 +29,14 @@ const platformDomains = [
 const matches = (host, entry) => (entry.startsWith('.') ? host.endsWith(entry) : host === entry);
 const underPlatform = (host) =>
   platformDomains.some((domain) => host === domain || host.endsWith(`.${domain}`));
+function covers(name) {
+  const host = name.toLowerCase();
+  return (
+    Object.values(platforms).some((fake) => fake.hosts.some((entry) => matches(host, entry))) ||
+    dns.ours(host) ||
+    underPlatform(host)
+  );
+}
 async function route(request, log = () => {}) {
   const url = new URL(request.url);
   const host = url.hostname.toLowerCase();
@@ -51,4 +59,4 @@ function inspect() {
     dns: dns.inspect(),
   };
 }
-module.exports = { route, reset, inspect, platforms, platformDomains };
+module.exports = { route, covers, reset, inspect, platforms, platformDomains };

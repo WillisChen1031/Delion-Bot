@@ -34,6 +34,9 @@ interface Site {
 
 interface PlatformEntry {
   platform?: string;
+  host?: string;
+  reason?: string;
+  headers?: string[];
   action?: string;
   method?: string;
   path?: string;
@@ -658,7 +661,7 @@ async function certificateKeyCases() {
       Boolean(toast) &&
       saved &&
       row.includes('证书密钥已保存') &&
-      calls.some((entry) => entry.action === 'DescribeZones') &&
+      calls.some((entry) => entry.action === 'DescribeZones' && entry.status === 200) &&
       writes(calls).length === 0,
     `弹窗${closed ? '已关' : '没关'}；提示${toast ? '有' : '没有'}；凭据 ${saved ? '有密钥' : '没有密钥'}；请求 ${callList(calls) || '无'}；${brief(row, 160)}`,
     [savedShot],
@@ -2182,6 +2185,23 @@ async function main() {
       ]);
     }
   }
+  const refused = platformLines().filter((entry) => entry.platform === 'refused');
+  check(
+    'Z1',
+    '网络',
+    '应用发往各平台的请求都能经 Electron net.fetch 原样发出（没有设 Host、Content-Length 这类会被拒的请求头）',
+    refused.length === 0,
+    refused.length
+      ? refused
+          .slice(0, 5)
+          .map(
+            (entry) =>
+              `${entry.host ?? ''}${entry.path ?? ''} ${entry.action ?? ''} 被拒：${entry.reason ?? ''}（请求头 ${(entry.headers ?? []).join(',')}）`,
+          )
+          .join('；')
+      : `${platformLines().length} 个请求都发得出去`,
+    [],
+  );
   writeReport();
   app.close();
   console.log(`Report: ${join(out, 'results.md')}`);
