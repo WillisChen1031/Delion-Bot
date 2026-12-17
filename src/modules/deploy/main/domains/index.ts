@@ -119,7 +119,8 @@ function stillProcessing(site: DeployedSite, listed: DomainBinding[]) {
 async function checked(site: DeployedSite, bindings: PlatformBinding[], signal: AbortSignal) {
   const listed = await Promise.all(bindings.map((binding) => settle(binding, signal)));
   const settled = [...listed, ...stillProcessing(site, listed)];
-  const active = settled.find((binding) => binding.state === 'active')?.domain;
+  const opens = settled.filter((binding) => binding.state === 'active').map(({ domain }) => domain);
+  const active = opens.find((domain) => domain === site.customDomain) ?? opens[0];
   if (active) setCustomDomain(site.id, active);
   else if (!settled.some((binding) => binding.domain === site.customDomain))
     setCustomDomain(site.id, null);

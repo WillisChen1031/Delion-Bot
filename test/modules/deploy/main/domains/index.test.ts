@@ -453,6 +453,25 @@ describe('domainStatus', () => {
     expect(findSite(worker.id)?.customDomain).toBeNull();
   });
 
+  it('keeps the saved domain as the address while it still opens, even with others listed first', async () => {
+    const worker = site('cloudflare', 'my-site', 'new.example.test');
+    fakePlatform()
+      .on(
+        'GET',
+        `${cloudflare}/accounts/acct-test/workers/domains?service=my-site`,
+        ok([
+          { hostname: 'old.example.test', enabled: true },
+          { hostname: 'new.example.test', enabled: true },
+        ]),
+      )
+      .on('GET', 'https://old.example.test/', '<h1>hi</h1>')
+      .on('GET', 'https://new.example.test/', '<h1>hi</h1>');
+
+    await domainStatus(worker.id, signal);
+
+    expect(findSite(worker.id)?.customDomain).toBe('new.example.test');
+  });
+
   it('keeps a just-bound domain visible as pending until the platform lists it', async () => {
     const worker = site('cloudflare', 'my-site');
     listed(fakePlatform(), { cloudflareZones: [exampleZone] })
